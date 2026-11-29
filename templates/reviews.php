@@ -51,7 +51,7 @@ $filters = ['all' => ['Все', $total], 'positive' => ['Положительн�
 </div>
 <?php endif; ?>
 </div>
-<div class="reviews__slider swiper" data-reviews>
+<div class="reviews__slider swiper ym-hide-content" data-reviews>
 <div class="swiper-wrapper">
 <?php foreach ($c['items'] as $i => $item): ?>
 <?php $rating = max(1, min(5, (int) $item['rating'])); ?>

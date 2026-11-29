@@ -2,7 +2,7 @@
 // окно чата «Обмен опытом» — только для клиента с доступом; глава подставляется скриптом chat.js
 $page['scripts'][] = '/assets/js/chat.js';
 ?>
-<dialog class="review-modal chat-modal" data-chat-modal aria-labelledby="chat-title" tabindex="-1">
+<dialog class="review-modal chat-modal ym-hide-content" data-chat-modal aria-labelledby="chat-title" tabindex="-1">
 <button class="review-modal__close" type="button" data-chat-close aria-label="Закрыть"><?= icon('x', '', 22) ?></button>
 <div class="exchange-modal__head">
 <span class="exchange-modal__icon"><?= icon('message-circle', '', 28) ?></span>
@@ -12,9 +12,9 @@ $page['scripts'][] = '/assets/js/chat.js';
 </div>
 </div>
 <div class="chat-modal__list" data-chat-list aria-live="polite"></div>
-<form class="chat-modal__form" data-chat-form>
+<form class="chat-modal__form ym-disable-submit" data-chat-form>
 <label class="visually-hidden" for="chat-text">Комментарий</label>
-<textarea class="chat-modal__input" id="chat-text" name="text" rows="4" maxlength="<?= CHAT_MAX ?>" placeholder="Поделитесь опытом или задайте вопрос" required></textarea>
+<textarea class="chat-modal__input ym-disable-keys" id="chat-text" name="text" rows="4" maxlength="<?= CHAT_MAX ?>" placeholder="Поделитесь опытом или задайте вопрос" required></textarea>
 <button class="btn chat-modal__send" type="submit" disabled><?= icon('send', '', 18) ?>Отправить</button>
 </form>
 <p class="chat-modal__error" data-chat-error role="alert" hidden></p>

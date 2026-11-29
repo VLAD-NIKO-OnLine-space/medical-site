@@ -39,4 +39,20 @@
 <?php foreach (['element.js', 'controller-CXZuwJ_M.js', 'dom.js', 'spring-CFHloqPP.js', 'normalize-CYnN3Npw.js'] as $f): ?>
 <link rel="modulepreload" href="/assets/js/vendor/morphicons/<?= $f ?>">
 <?php endforeach; ?>
+<?php if ($url !== '/vhod/' && $url !== '/kabinet/'): ?>
+<!-- Yandex.Metrika counter -->
+<script>
+document.addEventListener("analytics-consent", () => {
+    (function(m,e,t,r,i,k,a){
+        m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};
+        m[i].l=1*new Date();
+        for (var j = 0; j < document.scripts.length; j++) {if (document.scripts[j].src === r) { return; }}
+        k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)
+    })(window, document,'script','https://mc.yandex.ru/metrika/tag.js?id=114767836', 'ym');
+
+    ym(114767836, 'init', {ssr:true, webvisor:true, clickmap:true, ecommerce:"dataLayer", referrer: document.referrer, url: location.href, accurateTrackBounce:true, trackLinks:true});
+}, { once: true });
+</script>
+<!-- /Yandex.Metrika counter -->
+<?php endif; ?>
 </head>

@@ -1,14 +1,14 @@
 <?php
 $page['scripts'][] = '/assets/js/review-form.js';
 ?>
-<dialog class="review-modal" data-review-modal aria-labelledby="review-modal-title">
+<dialog class="review-modal ym-hide-content" data-review-modal aria-labelledby="review-modal-title">
 <button class="review-modal__close" type="button" data-review-close aria-label="Закрыть"><?= icon('x', '', 22) ?></button>
-<form class="review-form" action="/otzyv/" method="post" data-review-form novalidate>
+<form class="review-form ym-disable-submit" action="/otzyv/" method="post" data-review-form novalidate>
 <p class="review-form__title" id="review-modal-title">Оставить отзыв</p>
 <p class="review-form__lead">Расскажите о своём впечатлении от видеогида. Отзыв появится на сайте после проверки.</p>
 <label class="review-form__field">
 <span class="review-form__label">Ваше имя<span class="review-form__req" aria-hidden="true">*</span></span>
-<input class="review-form__input" type="text" name="author" maxlength="60" autocomplete="given-name" placeholder="Например, Анна" required aria-describedby="review-err-author">
+<input class="review-form__input ym-disable-keys" type="text" name="author" maxlength="60" autocomplete="given-name" placeholder="Например, Анна" required aria-describedby="review-err-author">
 <span class="review-form__error" id="review-err-author" data-error="author"></span>
 </label>
 <fieldset class="review-form__field review-form__rating">
@@ -24,7 +24,7 @@ $page['scripts'][] = '/assets/js/review-form.js';
 </fieldset>
 <label class="review-form__field">
 <span class="review-form__label">Отзыв<span class="review-form__req" aria-hidden="true">*</span></span>
-<textarea class="review-form__input review-form__textarea" name="text" rows="3" maxlength="2000" placeholder="Например: всё объяснено понятно и спокойно" required aria-describedby="review-err-text"></textarea>
+<textarea class="review-form__input review-form__textarea ym-disable-keys" name="text" rows="3" maxlength="2000" placeholder="Например: всё объяснено понятно и спокойно" required aria-describedby="review-err-text"></textarea>
 <span class="review-form__error" id="review-err-text" data-error="text"></span>
 </label>
 <?php /* ловушка для ботов: человек это поле не видит и не заполняет */ ?>

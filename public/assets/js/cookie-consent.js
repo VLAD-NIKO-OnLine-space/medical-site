@@ -6,18 +6,20 @@ function isChoice(value) {
   return value === "accepted" || value === "necessary";
 }
 
-function hasSavedChoice() {
+function savedChoice() {
   try {
-    if (isChoice(localStorage.getItem(key))) return true;
+    const choice = localStorage.getItem(key);
+    if (isChoice(choice)) return choice;
   } catch {
     // Некоторые настройки браузера блокируют localStorage.
   }
 
   try {
     const cookie = document.cookie.split("; ").find(item => item.startsWith(cookiePrefix));
-    return isChoice(cookie?.slice(cookiePrefix.length));
+    const choice = cookie?.slice(cookiePrefix.length);
+    return isChoice(choice) ? choice : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -30,22 +32,24 @@ function saveChoice(choice) {
   }
 }
 
-let selected = false;
+let selected;
 function updateBanner() {
-  banner.hidden = selected || hasSavedChoice();
+  const choice = selected ?? savedChoice();
+  banner.hidden = isChoice(choice);
+  if (choice === "accepted") document.dispatchEvent(new Event("analytics-consent"));
 }
 
 banner.addEventListener("click", event => {
   const choice = event.target.closest("[data-cookie-choice]")?.dataset.cookieChoice;
   if (!isChoice(choice)) return;
 
-  selected = true;
-  banner.hidden = true;
+  selected = choice;
   try {
     saveChoice(choice);
   } catch {
     // Текущая страница запомнит выбор, даже если браузер запретил оба хранилища.
   }
+  updateBanner();
 });
 
 window.addEventListener("pageshow", updateBanner);
