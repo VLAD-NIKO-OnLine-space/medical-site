@@ -4070,6 +4070,10 @@ button.cabinet__cover:focus-visible {
   border-top: 1px solid rgba(16, 74, 80, 0.08);
 }
 
+.footer > .container {
+  --container: 1720px;
+}
+
 .footer__panel {
   padding: 56px 0 28px;
 }
@@ -4079,7 +4083,7 @@ button.cabinet__cover:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, auto));
   align-items: start;
-  gap: 32px clamp(32px, 5vw, 96px);
+  gap: 32px clamp(24px, 3.5vw, 64px);
   padding-bottom: 40px;
 }
 
@@ -4162,7 +4166,7 @@ button.cabinet__cover:focus-visible {
 
 @media (min-width: 1025px) {
   .footer__links--docs {
-    max-width: 248px;
+    max-width: clamp(290px, 28vw, 410px);
   }
 }
 
@@ -4254,6 +4258,15 @@ button.cabinet__cover:focus-visible {
 
 .doc--consent .doc__title {
   max-width: none;
+}
+
+@media (max-width: 640px) {
+  .doc--structured .doc__title {
+    max-width: none;
+    font-size: clamp(1.25rem, 6.1vw, 1.6875rem);
+    line-height: 1.14;
+    text-wrap: balance;
+  }
 }
 
 .doc__location {
@@ -5114,7 +5127,7 @@ button.cabinet__cover:focus-visible {
 
 @media (max-width: 1024px) {
   .footer__top {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
   }
 
   .footer__brand {

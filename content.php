@@ -242,7 +242,7 @@ return [
                 ],
                 'default' => [
                     ['label' => 'Условия покупки', 'href' => '/usloviya/'],
-                    ['label' => 'Политика конфиденциальности', 'href' => '/konfidencialnost/'],
+                    ['label' => 'Политика в отношении обработки персональных данных', 'href' => '/konfidencialnost/'],
                 ],
             ],
             'card_note' => ['label' => 'Карточка: примечание внизу', 'type' => 'textarea', 'optional' => true, 'default' => ''],
@@ -337,9 +337,9 @@ return [
         'group' => 'pages',
         'url' => '/konfidencialnost/',
         'fields' => [
-            'meta_title' => ['label' => 'Title страницы', 'type' => 'text', 'hint' => 'Заголовок вкладки браузера и поисковой выдачи', 'default' => 'Политика обработки персональных данных — BestOncolog'],
+            'meta_title' => ['label' => 'Title страницы', 'type' => 'text', 'hint' => 'Заголовок вкладки браузера и поисковой выдачи', 'default' => 'Политика в отношении обработки персональных данных — BestOncolog'],
             'meta_description' => ['label' => 'Description страницы', 'type' => 'textarea', 'hint' => 'Описание для поисковиков', 'default' => 'Политика обработки персональных данных на сайте BestOncolog. Редакция от 23 ноября 2026 года.'],
-            'title' => ['label' => 'Заголовок H1', 'type' => 'text', 'default' => 'ПОЛИТИКА ОБРАБОТКИ ПЕРСОНАЛЬНЫХ ДАННЫХ'],
+            'title' => ['label' => 'Заголовок H1', 'type' => 'text', 'default' => 'ПОЛИТИКА В ОТНОШЕНИИ ОБРАБОТКИ ПЕРСОНАЛЬНЫХ ДАННЫХ'],
             'location' => ['label' => 'Место составления', 'type' => 'text', 'optional' => true, 'default' => 'г. Ростов-на-Дону'],
             'updated' => ['label' => 'Дата редакции', 'type' => 'text', 'optional' => true, 'hint' => 'Меняйте при каждой правке политики', 'default' => 'Редакция от 23 ноября 2026 года'],
             'intro' => ['label' => 'Вступление', 'type' => 'textarea', 'optional' => true, 'default' => ''],

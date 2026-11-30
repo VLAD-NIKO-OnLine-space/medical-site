@@ -21,7 +21,7 @@ if ($c['sections']) {
     $page['scripts'][] = '/assets/js/doc-toc.js';
 }
 ?>
-<article class="doc" aria-labelledby="doc-title">
+<article class="doc<?= $structuredDocument ? ' doc--structured' : '' ?>" aria-labelledby="doc-title">
 <header class="container doc__head">
 <h1 class="doc__title" id="doc-title"><?= e(typo($title)) ?></h1>
 <?php if (!empty($c['location'])): ?>
