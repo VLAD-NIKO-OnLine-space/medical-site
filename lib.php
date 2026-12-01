@@ -137,6 +137,13 @@ function document_text(string $text): string
             $lines = explode("\n", $block);
             if (str_starts_with($block, '| ') && preg_match('/^\|(?:\s*---\s*\|)+$/', $lines[1] ?? '')) {
                 $out .= document_table($lines);
+            } elseif (preg_match('/^1\. [^\n]+(?:\n\d+\. [^\n]+)+$/D', $block)) {
+                $out .= "<ol>\n";
+                foreach ($lines as $line) {
+                    [$number, $item] = explode('. ', $line, 2);
+                    $out .= '<li value="' . (int) $number . '">' . document_inline($item) . "</li>\n";
+                }
+                $out .= "</ol>\n";
             } else {
                 $out .= rich_text($block, document_inline(...));
             }
@@ -150,7 +157,8 @@ function document_table(array $lines): string
     $cells = static fn(string $line): array => array_map('trim', explode('|', trim(trim($line), '|')));
     $headings = $cells(array_shift($lines));
     array_shift($lines); // Разделитель столбцов после заголовка.
-    $out = '<table class="doc__table"><thead><tr>';
+    $class = $headings[0] === '№' ? 'doc__table doc__table--indexed' : 'doc__table';
+    $out = '<table class="' . $class . '"><thead><tr>';
     foreach ($headings as $heading) {
         $out .= '<th scope="col">' . document_inline($heading) . '</th>';
     }

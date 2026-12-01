@@ -24,6 +24,9 @@ if ($c['sections']) {
 <article class="doc<?= $structuredDocument ? ' doc--structured' : '' ?>" aria-labelledby="doc-title">
 <header class="container doc__head">
 <h1 class="doc__title" id="doc-title"><?= e(typo($title)) ?></h1>
+<?php if (!empty($c['subtitle'])): ?>
+<p class="doc__subtitle"><?= e(typo($c['subtitle'])) ?></p>
+<?php endif; ?>
 <?php if (!empty($c['location'])): ?>
 <p class="doc__location"><?= e(typo($c['location'])) ?></p>
 <?php endif; ?>
@@ -31,7 +34,11 @@ if ($c['sections']) {
 <p class="doc__updated"><?= icon('calendar', '', 18) ?><?= e($c['updated']) ?></p>
 <?php endif; ?>
 <?php if ($c['intro'] !== ''): ?>
+<?php if ($structuredDocument): ?>
+<div class="doc__intro doc__text"><?= document_text($c['intro']) ?></div>
+<?php else: ?>
 <p class="doc__intro"><?= nl2br(e(typo($c['intro'])), false) ?></p>
+<?php endif; ?>
 <?php endif; ?>
 </header>
 <?php if ($c['sections']): ?>
