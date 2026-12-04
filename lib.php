@@ -326,13 +326,19 @@ function video_play_icon(string $gradientId): string
 HTML;
 }
 
+/** Папка с базой и логами; BO_DATA_DIR — другая папка (тест на копии базы). */
+function data_dir(): string
+{
+    return getenv('BO_DATA_DIR') ?: __DIR__ . '/data';
+}
+
 function db(): PDO
 {
     static $pdo;
     if ($pdo) {
         return $pdo;
     }
-    $dir = __DIR__ . '/data';
+    $dir = data_dir();
     if (!is_dir($dir)) {
         mkdir($dir, 0775, true);
     }
@@ -445,3 +451,4 @@ function robots(): string
 
 require __DIR__ . '/client.php';
 require __DIR__ . '/chat.php';
+require __DIR__ . '/payment.php';

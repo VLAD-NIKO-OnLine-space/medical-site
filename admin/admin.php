@@ -92,6 +92,8 @@ function validate_field(array $f, mixed $v, string $name, array &$errors): mixed
             }
             if ($clean === '' && empty($f['optional'])) {
                 $errors[$name] = 'Поле не может быть пустым.';
+            } elseif (isset($f['pattern']) && !preg_match($f['pattern'], $clean)) {
+                $errors[$name] = 'Неверный формат — см. подсказку.';
             }
             return $clean;
     }

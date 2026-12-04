@@ -1,0 +1,458 @@
+<?php
+// Оплата через ЮKassa (API v3 без SDK и curl): заказ → платёж → уведомление или возврат покупателя → доступ и письмо.
+// Телу уведомления не верим: статус, сумму и заказ всегда перепроверяем запросом GET /payments/{id}.
+// Ключи — в payment-config.php (не в git, пример — payment-config.example.php). Без ключей оплата выключена.
+
+const PASSWORD_LINK_TTL = 7 * 86400;
+const ORDER_LIMIT = 5;          // заказов с одного IP в час
+const PASSWORD_MAIL_LIMIT = 3;  // писем «Забыли пароль?» в час на IP или почту
+// https://yookassa.ru/developer/using-api/webhooks — откуда приходят уведомления
+const YOOKASSA_IPS = ['185.71.76.0/27', '185.71.77.0/27', '77.75.153.0/25', '77.75.156.11/32', '77.75.156.35/32', '77.75.154.128/25', '2a02:5180::/32'];
+
+function payment_config(): array
+{
+    static $c;
+    if ($c === null) {
+        $file = getenv('BO_PAYMENT_CONFIG') ?: __DIR__ . '/payment-config.php';
+        $c = (is_file($file) ? require $file : []) + [
+            'shop_id' => '', 'secret_key' => '', 'api_url' => 'https://api.yookassa.ru/v3',
+            'vat_code' => 1, 'payment_subject' => 'service', 'payment_mode' => 'full_payment',
+            'webhook_check_ip' => true, 'smtp' => [],
+        ];
+        $c['smtp'] += ['host' => '', 'port' => 465, 'secure' => 'ssl', 'user' => '', 'pass' => '', 'from' => '', 'from_name' => content('site')['name']];
+    }
+    return $c;
+}
+
+/** Сумма к оплате в рублях из поля «Сумма к оплате» (не из текста цены); null — поле заполнено неверно. */
+function payment_amount(): ?int
+{
+    $v = content('access')['amount'];
+    return preg_match('/^[1-9]\d{0,6}$/D', $v) ? (int) $v : null;
+}
+
+function payment_enabled(): bool
+{
+    $c = payment_config();
+    return $c['shop_id'] !== '' && $c['secret_key'] !== '' && payment_amount() !== null;
+}
+
+/** Куда ведёт «Купить доступ»: на форму оплаты или, пока оплата не подключена, по ссылке из админки. */
+function buy_href(): string
+{
+    return payment_enabled() ? '/oplata/' : content('access')['button_href'];
+}
+
+function smtp_configured(): bool
+{
+    return payment_config()['smtp']['host'] !== '';
+}
+
+function payment_db(): PDO
+{
+    static $ready = false;
+    $db = client_db();
+    if (!$ready) {
+        // browser_hash — хэш cookie браузера, создавшего заказ: только ему страница возврата покажет «Задать пароль»
+        $db->exec('CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, name TEXT NOT NULL, amount INTEGER NOT NULL, payment_id TEXT UNIQUE, status TEXT NOT NULL, created_at INTEGER NOT NULL, paid_at INTEGER, client_id INTEGER, new_client INTEGER NOT NULL DEFAULT 0, mailed INTEGER NOT NULL DEFAULT 0, browser_hash TEXT NOT NULL, ip TEXT NOT NULL)');
+        $db->exec('CREATE TABLE IF NOT EXISTS password_tokens (token_hash TEXT PRIMARY KEY, client_id INTEGER NOT NULL, expires INTEGER NOT NULL)');
+        $db->exec('CREATE TABLE IF NOT EXISTS password_requests (ip TEXT NOT NULL, email TEXT NOT NULL, at INTEGER NOT NULL)');
+        $ready = true;
+    }
+    return $db;
+}
+
+function payment_log(string $message): void
+{
+    // переводы строк из ответов API и SMTP — в пробелы: одна запись = одна строка, подделать запись нельзя
+    @file_put_contents(data_dir() . '/payments.log', date('c') . ' ' . preg_replace('/[\r\n]+/', ' ', $message) . "\n", FILE_APPEND | LOCK_EX);
+}
+
+/** Запрос к API ЮKassa; null — сеть, HTTP не 200 или не JSON (подробности в payments.log). */
+function yookassa(string $method, string $path, ?array $body = null, string $idempotenceKey = ''): ?array
+{
+    $c = payment_config();
+    $headers = 'Authorization: Basic ' . base64_encode($c['shop_id'] . ':' . $c['secret_key']) . "\r\nContent-Type: application/json\r\n"
+        . ($idempotenceKey !== '' ? "Idempotence-Key: $idempotenceKey\r\n" : '');
+    $context = stream_context_create(['http' => [
+        'method' => $method, 'header' => $headers, 'timeout' => 20, 'ignore_errors' => true, 'follow_location' => 0,
+        'content' => $body === null ? '' : json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+    ]]);
+    $raw = @file_get_contents(rtrim($c['api_url'], '/') . $path, false, $context);
+    $status = preg_match('~^HTTP/\S+ (\d{3})~', http_get_last_response_headers()[0] ?? '', $m) ? (int) $m[1] : 0;
+    $data = is_string($raw) ? json_decode($raw, true) : null;
+    if ($status !== 200 || !is_array($data)) {
+        payment_log("API $method $path: HTTP $status " . substr((string) $raw, 0, 500));
+        return null;
+    }
+    return $data;
+}
+
+/** «5000.00» → 500000 копеек; -1 — не сумма. */
+function payment_kopecks(mixed $value): int
+{
+    return is_string($value) && preg_match('/^(\d{1,9})\.(\d{2})$/D', $value, $m) ? (int) $m[1] * 100 + (int) $m[2] : -1;
+}
+
+function cut128(string $s): string
+{
+    return preg_replace('/^(.{128}).+$/su', '$1', $s);
+}
+
+/** Форма оплаты: при успехе — редирект на страницу ЮKassa, иначе [ошибка, введённые значения]. */
+function payment_submit(array $post): array
+{
+    $form = ['email' => clean_text($post['email'] ?? '', 254, false) ?? '', 'name' => clean_text($post['name'] ?? '', 60, false) ?? ''];
+    if (!same_origin()) {
+        return ['Обновите страницу и попробуйте ещё раз.', $form];
+    }
+    if (($post['website'] ?? '') !== '') { // ловушка для ботов
+        header('Location: /', true, 303);
+        exit;
+    }
+    if (!filter_var($form['email'], FILTER_VALIDATE_EMAIL)) {
+        return ['Укажите почту, например anna@mail.ru — на неё придут чек и доступ.', $form];
+    }
+    foreach (['offer', 'privacy', 'personal'] as $key) {
+        if (($post[$key] ?? '') !== '1') {
+            return ['Чтобы перейти к оплате, отметьте согласие с офертой, политикой и обработкой персональных данных.', $form];
+        }
+    }
+    $db = payment_db();
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+    $q = $db->prepare('SELECT COUNT(*) FROM orders WHERE ip = ? AND created_at > ?');
+    $q->execute([$ip, time() - 3600]);
+    if ($q->fetchColumn() >= ORDER_LIMIT) {
+        return ['Слишком много попыток оплаты. Попробуйте через час.', $form];
+    }
+    $browser = $_COOKIE['bo_order'] ?? '';
+    if (!is_string($browser) || !preg_match('/^[0-9a-f]{64}$/D', $browser)) {
+        $browser = bin2hex(random_bytes(32));
+    }
+    $amount = payment_amount();
+    // согласия проверены выше: заказ без трёх отметок не создаётся (п. 1.2 оферты)
+    $db->prepare('INSERT INTO orders (email, name, amount, status, created_at, browser_hash, ip) VALUES (?, ?, ?, \'new\', ?, ?, ?)')
+        ->execute([$form['email'], $form['name'], $amount, time(), hash('sha256', $browser), $ip]);
+    $id = (int) $db->lastInsertId();
+    $c = payment_config();
+    $money = ['value' => $amount . '.00', 'currency' => 'RUB'];
+    $item = cut128('Доступ к видеогиду «' . content('site')['name'] . '»');
+    $p = yookassa('POST', '/payments', [
+        'amount' => $money,
+        'capture' => true,
+        'confirmation' => ['type' => 'redirect', 'return_url' => site()['domain'] . '/oplata/?zakaz=' . $id],
+        'description' => cut128("Заказ №$id. $item"),
+        'metadata' => ['order_id' => (string) $id],
+        'receipt' => [
+            'customer' => ['email' => $form['email']],
+            'items' => [[
+                'description' => $item, 'quantity' => 1, 'amount' => $money, 'vat_code' => (int) $c['vat_code'],
+                'payment_subject' => $c['payment_subject'], 'payment_mode' => $c['payment_mode'],
+            ]],
+        ],
+    ], bin2hex(random_bytes(16)));
+    $url = $p['confirmation']['confirmation_url'] ?? '';
+    if (!is_string($p['id'] ?? null) || !is_string($url) || !preg_match('~^https://\S+$~', $url)) {
+        $db->prepare('UPDATE orders SET status = \'error\' WHERE id = ?')->execute([$id]);
+        payment_log("заказ $id: платёж не создан");
+        $support = content('footer')['email'];
+        return ['Не удалось перейти к оплате. Попробуйте ещё раз через несколько минут' . ($support !== '' ? " или напишите на $support" : '') . '.', $form];
+    }
+    $db->prepare('UPDATE orders SET payment_id = ?, status = ? WHERE id = ?')->execute([$p['id'], (string) ($p['status'] ?? 'pending'), $id]);
+    $https = ($_SERVER['HTTPS'] ?? '') !== '' && $_SERVER['HTTPS'] !== 'off';
+    setcookie('bo_order', $browser, ['expires' => time() + 30 * 86400, 'path' => '/oplata/', 'httponly' => true, 'samesite' => 'Lax', 'secure' => $https]);
+    header('Location: ' . $url, true, 303);
+    exit;
+}
+
+/** Сверить заказ с ЮKassa и открыть доступ. Возвращает статус платежа, 'mismatch' или null при ошибке API. */
+function payment_sync(array $order): ?string
+{
+    $p = yookassa('GET', '/payments/' . rawurlencode($order['payment_id']));
+    if ($p === null) {
+        return null;
+    }
+    $ok = ($p['id'] ?? null) === $order['payment_id']
+        && (string) ($p['metadata']['order_id'] ?? '') === (string) $order['id']
+        && ($p['amount']['currency'] ?? null) === 'RUB'
+        && payment_kopecks($p['amount']['value'] ?? null) === (int) $order['amount'] * 100;
+    if (!$ok) {
+        payment_log("заказ {$order['id']}: платёж {$order['payment_id']} не совпадает с заказом (сумма, валюта или metadata) — доступ не открыт");
+        return 'mismatch';
+    }
+    $status = (string) ($p['status'] ?? '');
+    if ($status === 'succeeded') {
+        if (($p['paid'] ?? false) !== true) {
+            payment_log("заказ {$order['id']}: succeeded без paid=true — доступ не открыт");
+            return 'mismatch';
+        }
+        payment_grant($order);
+    } elseif ($status === 'canceled') {
+        payment_db()->prepare('UPDATE orders SET status = \'canceled\' WHERE id = ? AND status <> \'succeeded\'')->execute([$order['id']]);
+    }
+    return $status;
+}
+
+/** Оплата подтверждена: открыть доступ (ровно один раз на заказ) и отправить письмо. */
+function payment_grant(array $order): void
+{
+    $db = payment_db();
+    $db->beginTransaction();
+    try {
+        $q = $db->prepare('UPDATE orders SET status = \'succeeded\', paid_at = ? WHERE id = ? AND status <> \'succeeded\'');
+        $q->execute([time(), $order['id']]);
+        if ($q->rowCount() !== 1) { // уже обработан — второго клиента и письма не будет
+            $db->commit();
+            return;
+        }
+        $q = $db->prepare('SELECT * FROM clients WHERE login = ? OR (email <> \'\' AND email = ? COLLATE NOCASE) ORDER BY id LIMIT 1');
+        $q->execute([$order['email'], $order['email']]);
+        $client = $q->fetch();
+        $q->closeCursor();
+        $new = !$client;
+        if ($new) {
+            // пароль никто не знает: клиент задаст свой по одноразовой ссылке
+            $db->prepare('INSERT INTO clients (login, email, name, password_hash, access_until, created_at) VALUES (?, ?, ?, ?, 0, ?)')
+                ->execute([$order['email'], $order['email'], $order['name'] !== '' ? $order['name'] : 'Участник', password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT), time()]);
+            $clientId = (int) $db->lastInsertId();
+        } else {
+            $clientId = (int) $client['id'];
+            if (!client_has_access($client)) {
+                $db->prepare('UPDATE clients SET access_until = 0 WHERE id = ?')->execute([$clientId]);
+            }
+        }
+        $db->prepare('UPDATE orders SET client_id = ?, new_client = ? WHERE id = ?')->execute([$clientId, (int) $new, $order['id']]);
+        $db->commit();
+    } catch (Throwable $error) {
+        $db->rollBack();
+        throw $error;
+    }
+    payment_log("заказ {$order['id']}: оплачен, доступ открыт клиенту $clientId" . ($new ? ' (новый)' : ''));
+    $site = site()['domain'];
+    $link = $site . '/parol/?t=' . password_token($clientId);
+    $name = content('site')['name'];
+    $support = content('footer')['email'];
+    $body = 'Здравствуйте' . ($order['name'] !== '' ? ", {$order['name']}" : '') . "!\n\n"
+        . "Оплата прошла, доступ к видеогиду «{$name}» открыт.\n\n"
+        . ($new
+            ? "Чтобы войти, задайте пароль по ссылке (она действует 7 дней и срабатывает один раз):\n$link\n\nДальше входите на сайт по почте {$order['email']} и паролю: $site/vhod/"
+            : "Входите на сайт по почте {$order['email']} и своему паролю: $site/vhod/\n\nЕсли не помните пароль, задайте новый по ссылке (действует 7 дней, срабатывает один раз):\n$link")
+        . "\n\nКассовый чек придёт отдельным письмом от ЮKassa."
+        . ($support !== '' ? "\nЕсли что-то не получается, напишите нам: $support" : '') . "\n";
+    if (smtp_send($order['email'], "Доступ к видеогиду «{$name}» открыт", $body)) {
+        $db->prepare('UPDATE orders SET mailed = 1 WHERE id = ?')->execute([$order['id']]);
+    }
+}
+
+/** Обработчик /oplata/uvedomlenie/ — уведомления ЮKassa. 200 — обработано, 500 — пусть ЮKassa повторит. */
+function payment_webhook(): never
+{
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        http_response_code(405);
+        exit;
+    }
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+    if (payment_config()['webhook_check_ip'] && !ip_in_cidrs($ip, YOOKASSA_IPS)) {
+        payment_log("уведомление с чужого IP $ip отклонено");
+        http_response_code(403);
+        exit;
+    }
+    $body = json_decode((string) file_get_contents('php://input', false, null, 0, 65536), true);
+    $id = $body['object']['id'] ?? null;
+    if (!is_string($id) || !preg_match('/^[\w-]{1,64}$/D', $id)) {
+        http_response_code(400);
+        exit;
+    }
+    $q = payment_db()->prepare('SELECT * FROM orders WHERE payment_id = ?');
+    $q->execute([$id]);
+    $order = $q->fetch();
+    if (!$order) {
+        payment_log("уведомление о платеже $id: заказа нет"); // например, возврат или чужой платёж — повтор не поможет
+        exit;
+    }
+    if ($order['status'] !== 'succeeded' && payment_sync($order) === null) {
+        http_response_code(500);
+    }
+    exit;
+}
+
+/** Заказ для страницы возврата — только браузеру, который его создал (cookie bo_order). */
+function payment_order_for_browser(int $id): ?array
+{
+    $browser = $_COOKIE['bo_order'] ?? '';
+    if (!is_string($browser) || !preg_match('/^[0-9a-f]{64}$/D', $browser)) {
+        return null;
+    }
+    $q = payment_db()->prepare('SELECT * FROM orders WHERE id = ? AND browser_hash = ?');
+    $q->execute([$id, hash('sha256', $browser)]);
+    return $q->fetch() ?: null;
+}
+
+/** Одноразовая ссылка задания пароля: возвращает токен, в базе — только хэш. */
+function password_token(int $clientId): string
+{
+    $db = payment_db();
+    $db->prepare('DELETE FROM password_tokens WHERE expires < ?')->execute([time()]);
+    $token = bin2hex(random_bytes(32));
+    $db->prepare('INSERT INTO password_tokens (token_hash, client_id, expires) VALUES (?, ?, ?)')
+        ->execute([hash('sha256', $token), $clientId, time() + PASSWORD_LINK_TTL]);
+    return $token;
+}
+
+function password_token_client(string $token): ?array
+{
+    if (!preg_match('/^[0-9a-f]{64}$/D', $token)) {
+        return null;
+    }
+    $q = payment_db()->prepare('SELECT c.* FROM password_tokens t JOIN clients c ON c.id = t.client_id WHERE t.token_hash = ? AND t.expires > ?');
+    $q->execute([hash('sha256', $token), time()]);
+    return $q->fetch() ?: null;
+}
+
+/** Задать пароль по ссылке и сразу войти: null — успех (cookie поставлена), иначе текст ошибки. */
+function password_reset(string $token, string $password, string $repeat): ?string
+{
+    if (strlen($password) < 8 || strlen($password) > 200) {
+        return 'Пароль — от 8 символов.';
+    }
+    if ($password !== $repeat) {
+        return 'Пароли не совпадают.';
+    }
+    $client = password_token_client($token);
+    $db = payment_db();
+    $db->beginTransaction();
+    $q = $db->prepare('DELETE FROM password_tokens WHERE token_hash = ? AND expires > ?');
+    $q->execute([hash('sha256', $token), time()]);
+    if (!$client || $q->rowCount() !== 1) { // ссылка одноразовая: второй запрос с тем же токеном сюда не пройдёт
+        $db->rollBack();
+        return 'Ссылка устарела или уже использована.';
+    }
+    $id = $client['id'];
+    $db->prepare('UPDATE clients SET password_hash = ? WHERE id = ?')->execute([password_hash($password, PASSWORD_DEFAULT), $id]);
+    // остальные ссылки и входы на других устройствах больше не действуют; кнопка на странице оплаты — тоже
+    $db->prepare('DELETE FROM password_tokens WHERE client_id = ?')->execute([$id]);
+    $db->prepare('DELETE FROM client_tokens WHERE client_id = ?')->execute([$id]);
+    $db->prepare('UPDATE orders SET new_client = 0 WHERE client_id = ?')->execute([$id]);
+    $db->commit();
+    client_login($client['login'], $password); // не вошёл (лимит попыток) — кабинет отправит на /vhod/, пароль уже задан
+    return null;
+}
+
+/** «Забыли пароль?»: письмо со ссылкой, если почта есть в базе. Ответ всегда одинаковый — не раскрываем, есть ли аккаунт. */
+function password_forgot(string $email, string $ip): void
+{
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        return;
+    }
+    $db = payment_db();
+    $db->prepare('DELETE FROM password_requests WHERE at < ?')->execute([time() - 3600]);
+    $q = $db->prepare('SELECT COUNT(*) FROM password_requests WHERE ip = ? OR email = ? COLLATE NOCASE');
+    $q->execute([$ip, $email]);
+    if ($q->fetchColumn() >= PASSWORD_MAIL_LIMIT) {
+        return;
+    }
+    $db->prepare('INSERT INTO password_requests (ip, email, at) VALUES (?, ?, ?)')->execute([$ip, $email, time()]);
+    $q = $db->prepare('SELECT id, email FROM clients WHERE email <> \'\' AND email = ? COLLATE NOCASE ORDER BY id LIMIT 1');
+    $q->execute([$email]);
+    $client = $q->fetch();
+    if (!$client) {
+        return;
+    }
+    $name = content('site')['name'];
+    $support = content('footer')['email'];
+    smtp_send($client['email'], "Новый пароль для «{$name}»", "Здравствуйте!\n\nЧтобы задать новый пароль для входа на сайт «{$name}», перейдите по ссылке (она действует 7 дней и срабатывает один раз):\n"
+        . site()['domain'] . '/parol/?t=' . password_token((int) $client['id'])
+        . "\n\nЕсли вы не запрашивали новый пароль, просто удалите это письмо — старый пароль продолжит работать."
+        . ($support !== '' ? "\nВопросы: $support" : '') . "\n");
+}
+
+/** Письмо через SMTP (ssl — порт 465, tls — STARTTLS на 587) с AUTH LOGIN. false — не настроено или ошибка (в payments.log). */
+function smtp_send(string $to, string $subject, string $text): bool
+{
+    $c = payment_config()['smtp'];
+    if ($c['host'] === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
+        payment_log('письмо не отправлено: ' . ($c['host'] === '' ? 'SMTP не настроен' : 'неверный адрес'));
+        return false;
+    }
+    // пароль ящика открытым текстом — только на свой компьютер (локальный тест)
+    if (!in_array($c['secure'], ['ssl', 'tls'], true) && $c['host'] !== '127.0.0.1') {
+        payment_log('письмо не отправлено: smtp.secure должен быть ssl или tls');
+        return false;
+    }
+    $from = $c['from'] !== '' ? $c['from'] : $c['user'];
+    $context = stream_context_create(['ssl' => ['peer_name' => $c['host'], 'verify_peer' => true, 'verify_peer_name' => true]]);
+    $s = @stream_socket_client(($c['secure'] === 'ssl' ? 'ssl://' : 'tcp://') . $c['host'] . ':' . $c['port'], $errno, $errstr, 15, STREAM_CLIENT_CONNECT, $context);
+    if (!$s) {
+        payment_log("SMTP: нет соединения с {$c['host']}:{$c['port']} — $errstr");
+        return false;
+    }
+    stream_set_timeout($s, 20);
+    $say = function (?string $line, int $expect) use ($s): void {
+        if ($line !== null) {
+            fwrite($s, $line . "\r\n");
+        }
+        $reply = '';
+        while (($l = fgets($s, 1024)) !== false) {
+            $reply .= $l;
+            if (strlen($l) < 4 || $l[3] !== '-') {
+                break;
+            }
+        }
+        if ((int) substr($reply, 0, 3) !== $expect) {
+            throw new RuntimeException(trim($reply) ?: 'нет ответа');
+        }
+    };
+    $b = static fn(string $s): string => '=?UTF-8?B?' . base64_encode($s) . '?=';
+    try {
+        $say(null, 220);
+        $say('EHLO ' . (parse_url(site()['domain'], PHP_URL_HOST) ?: 'localhost'), 250);
+        if ($c['secure'] === 'tls') {
+            $say('STARTTLS', 220);
+            if (!stream_socket_enable_crypto($s, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) {
+                throw new RuntimeException('STARTTLS не удался');
+            }
+            $say('EHLO ' . (parse_url(site()['domain'], PHP_URL_HOST) ?: 'localhost'), 250);
+        }
+        if ($c['user'] !== '') {
+            $say('AUTH LOGIN', 334);
+            $say(base64_encode($c['user']), 334);
+            $say(base64_encode($c['pass']), 235);
+        }
+        $say("MAIL FROM:<$from>", 250);
+        $say("RCPT TO:<$to>", 250);
+        $say('DATA', 354);
+        // тело в base64: строки не начинаются с точки, кириллица доходит без перекодировок
+        $say('From: ' . $b($c['from_name']) . " <$from>\r\nTo: <$to>\r\nSubject: " . $b($subject) . "\r\nDate: " . date('r')
+            . "\r\nMessage-ID: <" . bin2hex(random_bytes(12)) . '@' . (parse_url(site()['domain'], PHP_URL_HOST) ?: 'localhost') . ">\r\nMIME-Version: 1.0\r\n"
+            . "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+            . rtrim(chunk_split(base64_encode($text), 76, "\r\n")) . "\r\n.", 250);
+        fwrite($s, "QUIT\r\n");
+        return true;
+    } catch (RuntimeException $error) {
+        payment_log('SMTP: ' . $error->getMessage());
+        return false;
+    } finally {
+        fclose($s);
+    }
+}
+
+function ip_in_cidrs(string $ip, array $cidrs): bool
+{
+    $bin = @inet_pton($ip);
+    if ($bin === false) {
+        return false;
+    }
+    foreach ($cidrs as $cidr) {
+        [$net, $bits] = explode('/', $cidr);
+        $net = inet_pton($net);
+        if (strlen($net) !== strlen($bin)) {
+            continue;
+        }
+        $bytes = intdiv((int) $bits, 8);
+        $mask = (0xFF << (8 - (int) $bits % 8)) & 0xFF;
+        if (substr($bin, 0, $bytes) === substr($net, 0, $bytes) && ($bytes === strlen($bin) || ((ord($bin[$bytes]) ^ ord($net[$bytes])) & $mask) === 0)) {
+            return true;
+        }
+    }
+    return false;
+}

@@ -43,6 +43,7 @@ if ($group === 'reviews') {
 <a href="#story">Добавить опыт</a>
 <a href="#chats">Сообщения</a>
 <a href="#clients">Клиенты</a>
+<a href="#orders">Заказы</a>
 <?php elseif ($group === 'reviews'): ?>
 <?php foreach ($panes as $id => $title): ?>
 <a href="#<?= $id ?>" data-pane-link="<?= $id ?>"<?= $id === $pane ? ' aria-current="page"' : '' ?>><?= $title ?><?php if ($id === 'moderation'): ?> <span class="badge" data-queue-count<?= $queue ? '' : ' hidden' ?>><?= count($queue) ?></span><?php elseif ($id === 'published'): ?> <span class="badge badge--muted"><?= $published ?></span><?php endif; ?></a>
@@ -128,10 +129,20 @@ $clients = client_db()->query('SELECT id, login, name, email, access_until, crea
 </section>
 <section class="panel" id="clients">
 <h2 class="panel__title">Клиенты <span class="badge badge--muted"><?= count($clients) ?></span></h2>
-<p class="field__hint">Пока оплата не подключена, клиентов добавляют командой на сервере: <code>php client-user.php логин пароль "Имя" почта</code>, доступ бессрочный; закрыть доступ — то же с <code>--close</code>.</p>
+<p class="field__hint">Покупатели появляются здесь сами после оплаты (логин — почта). Вручную — командой на сервере: <code>php client-user.php логин пароль "Имя" почта</code>, доступ бессрочный; закрыть доступ (например, после возврата денег) — то же с <code>--close</code>.</p>
 <div class="clients">
 <?php foreach ($clients as $cl): ?>
 <p class="clients__row"><strong><?= e($cl['name']) ?></strong> · <?= e($cl['login']) ?><?= $cl['email'] !== '' ? ' · ' . e($cl['email']) : '' ?> · <?= client_has_access($cl) ? 'доступ бессрочный' : '<span class="clients__off">доступ закрыт</span>' ?> · Код видео <code><?= e(client_watermark_code((int) $cl['id'])) ?></code></p>
+<?php endforeach; ?>
+</div>
+</section>
+<?php $orders = payment_db()->query('SELECT id, created_at, email, amount, status, payment_id, mailed FROM orders ORDER BY id DESC LIMIT 300')->fetchAll(); ?>
+<section class="panel" id="orders">
+<h2 class="panel__title">Заказы <span class="badge badge--muted"><?= count($orders) ?></span></h2>
+<p class="field__hint">Последние 300 заказов. succeeded — оплачен, доступ открыт; pending — ждёт оплаты; canceled — не оплачен; error — платёж не создан. Подробности — <code>data/payments.log</code>. Возвраты делаются в кабинете ЮKassa, доступ после возврата закрывается командой <code>client-user.php … --close</code>.</p>
+<div class="clients">
+<?php foreach ($orders as $o): ?>
+<p class="clients__row">№<?= (int) $o['id'] ?> · <?= date('d.m.Y H:i', (int) $o['created_at']) ?> · <?= e($o['email']) ?> · <?= (int) $o['amount'] ?> ₽ · <?= $o['status'] === 'succeeded' ? 'оплачен' . ($o['mailed'] ? '' : ', <span class="clients__off">письмо не ушло</span>') : '<span class="clients__off">' . e($o['status']) . '</span>' ?> · <code><?= e((string) $o['payment_id']) ?></code></p>
 <?php endforeach; ?>
 </div>
 </section>

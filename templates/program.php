@@ -110,7 +110,7 @@ if ($access) {
 <p class="exchange-modal__text"><?= e(typo($c['exchange_hint'])) ?></p>
 <div class="exchange-modal__buy">
 <p class="exchange-modal__price"><?= e(str_replace(' ', "\u{A0}", $a['price'])) ?></p>
-<a class="btn exchange-modal__btn" href="<?= e($a['button_href']) ?>"><?= icon('lock', 'lock-open') ?><?= e($a['button_text']) ?></a>
+<a class="btn exchange-modal__btn" href="<?= e(buy_href()) ?>"><?= icon('lock', 'lock-open') ?><?= e($a['button_text']) ?></a>
 </div>
 <p class="exchange-modal__links"><a href="/#dostup" data-exchange-close>Подробнее о доступе</a><span aria-hidden="true">·</span><a href="/vhod/">Уже есть доступ? Войти</a></p>
 </dialog>

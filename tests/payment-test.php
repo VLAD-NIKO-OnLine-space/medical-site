@@ -1,0 +1,302 @@
+<?php
+// Сквозной тест оплаты: php tests/payment-test.php
+// Поднимает сайт (php -S) на копии базы во временной папке, поддельный API ЮKassa (этот же файл как роутер php -S)
+// и поддельный SMTP (этот же файл с --smtp). Боевую data/site.sqlite не меняет. Выход 0 — всё прошло.
+
+if (PHP_SAPI === 'cli-server') { // ---------- поддельный API ЮKassa ----------
+    $dir = getenv('BO_TEST_DIR');
+    $state = json_decode(@file_get_contents("$dir/api.json") ?: '{"payments":{},"requests":[]}', true);
+    $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+    header('Content-Type: application/json');
+    if ($auth !== 'Basic ' . base64_encode('test-shop:test-secret')) {
+        http_response_code(401);
+        exit('{"type":"error","code":"invalid_credentials"}');
+    }
+    $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && $path === '/v3/payments') {
+        $body = json_decode(file_get_contents('php://input'), true);
+        $id = 'pay-' . (count($state['payments']) + 1);
+        $state['requests'][] = ['idempotence' => $_SERVER['HTTP_IDEMPOTENCE_KEY'] ?? '', 'body' => $body];
+        $state['payments'][$id] = ['id' => $id, 'status' => 'pending', 'paid' => false, 'amount' => $body['amount'], 'metadata' => $body['metadata'],
+            'confirmation' => ['type' => 'redirect', 'confirmation_url' => "https://yoomoney.test/checkout/$id"]];
+        file_put_contents("$dir/api.json", json_encode($state));
+        exit(json_encode($state['payments'][$id]));
+    }
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && preg_match('~^/v3/payments/([\w-]+)$~', $path, $m) && isset($state['payments'][$m[1]])) {
+        exit(json_encode($state['payments'][$m[1]]));
+    }
+    http_response_code(404);
+    exit('{"type":"error","code":"not_found"}');
+}
+
+if (in_array('--smtp', $argv, true)) { // ---------- поддельный SMTP: каждое письмо дописывается в mail.log ----------
+    $server = stream_socket_server('tcp://127.0.0.1:' . $argv[2]);
+    while ($c = stream_socket_accept($server, -1)) {
+        fwrite($c, "220 test\r\n");
+        $data = null;
+        while (($line = fgets($c)) !== false) {
+            if ($data !== null) {
+                if ($line === ".\r\n") {
+                    file_put_contents($argv[3], $data . "\n=====\n", FILE_APPEND);
+                    $data = null;
+                    fwrite($c, "250 queued\r\n");
+                } else {
+                    $data .= $line;
+                }
+                continue;
+            }
+            $cmd = strtoupper(substr($line, 0, 4));
+            fwrite($c, match ($cmd) {
+                'EHLO' => "250-test\r\n250 AUTH LOGIN\r\n",
+                'AUTH' => "334 VXNlcm5hbWU6\r\n",
+                'DATA' => "354 go\r\n",
+                'QUIT' => "221 bye\r\n",
+                default => str_starts_with($line, base64_encode('robot@test.ru')) ? "334 UGFzc3dvcmQ6\r\n" : (str_starts_with($line, base64_encode('smtp-pass')) ? "235 ok\r\n" : "250 ok\r\n"),
+            });
+            if ($cmd === 'DATA') {
+                $data = '';
+            }
+            if ($cmd === 'QUIT') {
+                break;
+            }
+        }
+        fclose($c);
+    }
+    exit;
+}
+
+// ---------- сам тест ----------
+$root = dirname(__DIR__);
+$dir = sys_get_temp_dir() . '/bo-payment-test-' . getmypid();
+mkdir("$dir/data", 0777, true);
+copy("$root/data/site.sqlite", "$dir/data/site.sqlite");
+[$sitePort, $apiPort, $smtpPort] = [18000 + rand(0, 900), 19000 + rand(0, 900), 20000 + rand(0, 900)];
+file_put_contents("$dir/payment-config.php", '<?php return ' . var_export([
+    'shop_id' => 'test-shop', 'secret_key' => 'test-secret', 'api_url' => "http://127.0.0.1:$apiPort/v3",
+    'webhook_check_ip' => false,
+    'smtp' => ['host' => '127.0.0.1', 'port' => $smtpPort, 'secure' => 'none', 'user' => 'robot@test.ru', 'pass' => 'smtp-pass', 'from' => 'robot@test.ru'],
+], true) . ';');
+putenv("BO_DATA_DIR=$dir/data");
+require "$root/lib.php";
+payment_db(); // таблицы заказов создаются при первом обращении — тесту нужны сразу
+$env = getenv() + ['BO_DATA_DIR' => "$dir/data", 'BO_PAYMENT_CONFIG' => "$dir/payment-config.php", 'BO_TEST_DIR' => $dir];
+$procs = [
+    proc_open([PHP_BINARY, '-S', "127.0.0.1:$sitePort", '-t', "$root/public", "$root/public/index.php"], [1 => ['file', "$dir/site.log", 'a'], 2 => ['file', "$dir/site.log", 'a']], $p, null, $env),
+    proc_open([PHP_BINARY, '-S', "127.0.0.1:$apiPort", __FILE__], [1 => ['file', "$dir/api.log", 'a'], 2 => ['file', "$dir/api.log", 'a']], $p, null, $env),
+    proc_open([PHP_BINARY, __FILE__, '--smtp', (string) $smtpPort, "$dir/mail.log"], [], $p, null, $env),
+];
+register_shutdown_function(function () use ($procs) {
+    foreach ($procs as $proc) {
+        proc_terminate($proc);
+    }
+});
+foreach ([$sitePort, $apiPort, $smtpPort] as $port) {
+    for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) {
+        usleep(100000);
+    }
+}
+
+$failed = 0;
+function check(bool $ok, string $what): void
+{
+    global $failed;
+    echo ($ok ? '  ok   ' : '  FAIL ') . $what . "\n";
+    $failed += $ok ? 0 : 1;
+}
+/** HTTP-запрос к сайту: [код, заголовки, тело, cookie из ответа]. */
+function http(string $method, string $path, array $form = [], array $cookies = [], array $headers = [], ?string $raw = null): array
+{
+    global $sitePort;
+    $h = $headers;
+    if ($cookies) {
+        $h[] = 'Cookie: ' . implode('; ', array_map(fn($k, $v) => "$k=$v", array_keys($cookies), $cookies));
+    }
+    if ($method === 'POST' && $raw === null) {
+        $h[] = 'Content-Type: application/x-www-form-urlencoded';
+    }
+    $ctx = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $h), 'content' => $raw ?? http_build_query($form), 'ignore_errors' => true, 'follow_location' => 0]]);
+    $body = file_get_contents("http://127.0.0.1:$sitePort$path", false, $ctx);
+    $resp = http_get_last_response_headers();
+    $set = [];
+    foreach ($resp as $line) {
+        if (preg_match('/^Set-Cookie: ([^=]+)=([^;]*)/i', $line, $m) && $m[2] !== '' && $m[2] !== 'deleted') {
+            $set[$m[1]] = $m[2];
+        }
+    }
+    preg_match('~^HTTP/\S+ (\d+)~', $resp[0], $m);
+    return [(int) $m[1], implode("\n", $resp), $body, $set];
+}
+function location(array $r): string
+{
+    return preg_match('/^Location: (.+)$/mi', $r[1], $m) ? trim($m[1]) : '';
+}
+function api_state(): array
+{
+    global $dir;
+    return json_decode(file_get_contents("$dir/api.json"), true);
+}
+function api_set(string $id, array $fields): void
+{
+    global $dir;
+    $s = api_state();
+    $s['payments'][$id] = array_replace_recursive($s['payments'][$id], $fields);
+    file_put_contents("$dir/api.json", json_encode($s));
+}
+function webhook(string $id, string $event = 'payment.succeeded'): int
+{
+    // тело как у ЮKassa, но с «подделанными» полями — сайт должен верить только GET /payments/{id}
+    return http('POST', '/oplata/uvedomlenie/', [], [], ['Content-Type: application/json'], json_encode(['type' => 'notification', 'event' => $event,
+        'object' => ['id' => $id, 'status' => 'succeeded', 'paid' => true, 'amount' => ['value' => '5000.00', 'currency' => 'RUB']]]))[0];
+}
+function mails(): array
+{
+    global $dir;
+    $out = [];
+    foreach (array_filter(explode("\n=====\n", (string) @file_get_contents("$dir/mail.log"))) as $m) {
+        [$head, $body] = explode("\r\n\r\n", $m, 2);
+        preg_match('/^To: <(.+)>/m', $head, $to);
+        $out[] = ['to' => $to[1], 'head' => $head, 'text' => base64_decode($body)];
+    }
+    return $out;
+}
+function link_from(string $text): string
+{
+    return preg_match('~https://bestoncolog\.ru(/parol/\?t=[0-9a-f]{64})~', $text, $m) ? $m[1] : '';
+}
+$db = new PDO("sqlite:$dir/data/site.sqlite", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+$q = fn(string $sql, array $args = []) => ($s = $db->prepare($sql)) && $s->execute($args) ? $s->fetchAll() : [];
+$order = fn(int $id) => $q('SELECT * FROM orders WHERE id = ?', [$id])[0] ?? null;
+$clientsBefore = (int) $q('SELECT COUNT(*) n FROM clients')[0]['n'];
+$buy = fn(string $email, string $name = '', array $cookies = []) => http('POST', '/oplata/', ['email' => $email, 'name' => $name, 'offer' => '1', 'privacy' => '1', 'personal' => '1', 'website' => ''], $cookies, ['Origin: http://127.0.0.1:' . $sitePort]);
+
+echo "1. Форма покупки\n";
+$home = http('GET', '/');
+check(str_contains($home[2], 'href="/oplata/" class="btn access-card__btn"'), '«Купить доступ» ведёт на /oplata/, когда ключи есть');
+$form = http('GET', '/oplata/');
+check($form[0] === 200 && substr_count($form[2], 'type="checkbox"') === 3, 'форма: 3 обязательные отметки согласия');
+check(str_contains($form[2], 'href="/usloviya/"') && str_contains($form[2], 'href="/konfidencialnost/"') && str_contains($form[2], 'href="/soglasie-na-obrabotku-dannyh/"'), 'ссылки на оферту, политику и согласие');
+$r = http('POST', '/oplata/', ['email' => 'anna@test.ru', 'offer' => '1', 'privacy' => '1']);
+check($r[0] === 200 && str_contains($r[2], 'отметьте согласие') && !$q('SELECT 1 FROM orders'), 'без одной отметки — ошибка, заказ не создан');
+$r = http('POST', '/oplata/', ['email' => 'anna@test.ru', 'offer' => '1', 'privacy' => '1', 'personal' => '1'], [], ['Origin: https://evil.example']);
+check(str_contains($r[2], 'Обновите страницу') && !$q('SELECT 1 FROM orders'), 'с чужого Origin — отказ');
+$r = http('POST', '/oplata/', ['email' => 'не почта', 'offer' => '1', 'privacy' => '1', 'personal' => '1']);
+check(str_contains($r[2], 'Укажите почту') && !$q('SELECT 1 FROM orders'), 'неверная почта — ошибка');
+
+echo "2. Создание платежа\n";
+$r = $buy('anna@test.ru', 'Анна');
+$browserA = $r[3]['bo_order'] ?? '';
+check($r[0] === 303 && location($r) === 'https://yoomoney.test/checkout/pay-1', 'редирект на confirmation_url');
+check(preg_match('/^[0-9a-f]{64}$/', $browserA) === 1, 'cookie bo_order выдана браузеру');
+$req = api_state()['requests'][0];
+$b = $req['body'];
+check(preg_match('/^[0-9a-f]{32}$/', $req['idempotence']) === 1, 'Idempotence-Key передан');
+check($b['amount'] === ['value' => '5000.00', 'currency' => 'RUB'] && $b['capture'] === true, 'сумма 5000.00 RUB из поля amount, capture=true');
+check($b['confirmation'] === ['type' => 'redirect', 'return_url' => 'https://bestoncolog.ru/oplata/?zakaz=1'] && $b['metadata'] === ['order_id' => '1'], 'return_url и metadata.order_id');
+$item = $b['receipt']['items'][0];
+check($b['receipt']['customer'] === ['email' => 'anna@test.ru'] && $item['quantity'] === 1 && $item['amount'] === $b['amount']
+    && $item['vat_code'] === 1 && $item['payment_subject'] === 'service' && $item['payment_mode'] === 'full_payment' && $item['description'] !== '', 'чек: почта, позиция, vat_code=1, service, full_payment');
+$o = $order(1);
+check($o['payment_id'] === 'pay-1' && $o['status'] === 'pending' && (int) $o['amount'] === 5000 && $o['browser_hash'] === hash('sha256', $browserA), 'заказ в orders: pending, payment_id, хэш cookie');
+check(http('GET', '/oplata/?zakaz=1', [], ['bo_order' => $browserA])[2] !== '' && $order(1)['status'] === 'pending', 'возврат до оплаты — «ещё обрабатывается», доступа нет');
+
+echo "3. Уведомление succeeded\n";
+api_set('pay-1', ['status' => 'succeeded', 'paid' => true]);
+check(webhook('pay-1') === 200, 'вебхук → 200');
+$anna = $q('SELECT * FROM clients WHERE login = ?', ['anna@test.ru'])[0] ?? null;
+check($anna && $anna['email'] === 'anna@test.ru' && $anna['name'] === 'Анна' && (int) $anna['access_until'] === 0, 'клиент создан: логин = почта, доступ бессрочный');
+check($order(1)['status'] === 'succeeded' && (int) $order(1)['client_id'] === (int) $anna['id'] && $order(1)['paid_at'] !== null, 'заказ succeeded, client_id, paid_at');
+$m = mails();
+check(count($m) === 1 && $m[0]['to'] === 'anna@test.ru' && str_contains($m[0]['head'], 'Subject: =?UTF-8?B?') && link_from($m[0]['text']) !== '', 'письмо со ссылкой задания пароля (UTF-8 тема)');
+check(str_contains($m[0]['text'], 'bestoncolog@mail.ru'), 'в письме адрес поддержки');
+check(webhook('pay-1') === 200 && (int) $q('SELECT COUNT(*) n FROM clients')[0]['n'] === $clientsBefore + 1 && count(mails()) === 1, 'повторный вебхук: ни второго клиента, ни второго письма');
+
+echo "4. Подделки и canceled\n";
+$r = $buy('boris@test.ru', '', ['bo_order' => $browserA]);
+api_set('pay-2', ['status' => 'succeeded', 'paid' => true, 'amount' => ['value' => '1.00']]);
+check(webhook('pay-2') === 200 && $order(2)['status'] === 'pending' && !$q('SELECT 1 FROM clients WHERE login = ?', ['boris@test.ru']), 'API отдаёт другую сумму — доступ не открыт');
+api_set('pay-2', ['amount' => ['value' => '5000.00'], 'metadata' => ['order_id' => '99']]);
+check(webhook('pay-2') === 200 && $order(2)['status'] === 'pending', 'metadata.order_id не тот — доступ не открыт');
+api_set('pay-2', ['metadata' => ['order_id' => '2'], 'paid' => false]);
+check(webhook('pay-2') === 200 && $order(2)['status'] === 'pending', 'succeeded без paid=true — доступ не открыт');
+$buy('vera@test.ru');
+check(webhook('pay-3') === 200 && $order(3)['status'] === 'pending' && !$q('SELECT 1 FROM clients WHERE login = ?', ['vera@test.ru']), 'API отдаёт pending (а тело — succeeded) — доступ не открыт');
+api_set('pay-3', ['status' => 'canceled']);
+check(webhook('pay-3', 'payment.canceled') === 200 && $order(3)['status'] === 'canceled', 'canceled — заказ отменён');
+check(count(mails()) === 1, 'писем по подделкам не ушло');
+check(http('POST', '/oplata/uvedomlenie/', [], [], ['Content-Type: application/json'], '{"object":{"id":"../../x"}}')[0] === 400, 'мусорный id в уведомлении — 400');
+
+echo "5. Страница возврата\n";
+$r = http('GET', '/oplata/?zakaz=1');
+check(str_contains($r[2], 'другом браузере') && !str_contains($r[2], '/parol/?t='), 'без cookie заказа ссылку не получить');
+$r = http('GET', '/oplata/?zakaz=1', [], ['bo_order' => str_repeat('0', 64)]);
+check(!str_contains($r[2], '/parol/?t='), 'с чужой cookie — тоже нет');
+$r = http('GET', '/oplata/?zakaz=1', [], ['bo_order' => $browserA]);
+check(str_contains($r[2], 'Задать пароль') && preg_match('~href="(/parol/\?t=[0-9a-f]{64})"~', $r[2], $pm) === 1, 'браузер покупателя видит «Задать пароль»');
+$pageLink = $pm[1] ?? '';
+
+echo "6. Задание пароля по ссылке\n";
+$link = link_from(mails()[0]['text']);
+$r = http('GET', $link);
+check($r[0] === 200 && str_contains($r[2], 'Сохранить и войти'), 'ссылка из письма открывает форму пароля');
+parse_str(parse_url($link, PHP_URL_QUERY), $t);
+check(str_contains(http('POST', '/parol/', ['t' => $t['t'], 'password' => 'short', 'password2' => 'short'])[2], "8\u{A0}символов")
+    && $q('SELECT 1 FROM password_tokens WHERE token_hash = ?', [hash('sha256', $t['t'])]), 'короткий пароль — ошибка, ссылка ещё жива');
+$r = http('POST', '/parol/', ['t' => $t['t'], 'password' => 'Anna-pass-1', 'password2' => 'Anna-pass-1']);
+$annaAuth = $r[3]['bo_auth'] ?? '';
+check($r[0] === 303 && location($r) === '/kabinet/' && $annaAuth !== '', 'пароль задан → вход (cookie bo_auth) и редирект в /kabinet/');
+check(str_contains(http('GET', '/kabinet/', [], ['bo_auth' => $annaAuth])[2], 'Доступ открыт'), 'кабинет: «Доступ открыт»');
+check(str_contains(http('POST', '/parol/', ['t' => $t['t'], 'password' => 'Other-pass-2', 'password2' => 'Other-pass-2'])[2], 'устарела или уже использована'), 'повторно та же ссылка не работает');
+check(str_contains(http('GET', $pageLink)[2], 'устарела или уже использована'), 'ссылка со страницы возврата после смены пароля тоже погашена');
+check(!str_contains(http('GET', '/oplata/?zakaz=1', [], ['bo_order' => $browserA])[2], '/parol/?t='), 'страница возврата больше не выдаёт ссылку');
+
+echo "7. Вход по почте и паролю\n";
+$r = http('POST', '/vhod/', ['login' => 'ANNA@test.ru', 'password' => 'Anna-pass-1']);
+check($r[0] === 303 && location($r) === '/kabinet/' && isset($r[3]['bo_auth']), 'вход на /vhod/ по почте и паролю');
+$annaAuth2 = $r[3]['bo_auth'];
+
+echo "8. Повторная покупка клиентом с доступом\n";
+$hashBefore = $q('SELECT password_hash FROM clients WHERE id = ?', [$anna['id']])[0]['password_hash'];
+$r = $buy('anna@test.ru', 'Анна Другая');
+api_set('pay-4', ['status' => 'succeeded', 'paid' => true]);
+check(webhook('pay-4') === 200 && $order(4)['status'] === 'succeeded' && (int) $order(4)['client_id'] === (int) $anna['id'], 'заказ привязан к тому же клиенту');
+check($q('SELECT password_hash FROM clients WHERE id = ?', [$anna['id']])[0]['password_hash'] === $hashBefore, 'пароль не сброшен');
+check(str_contains(http('GET', '/kabinet/', [], ['bo_auth' => $annaAuth2])[2], 'Доступ открыт'), 'вход не сброшен — сессия жива');
+check(http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => 'Anna-pass-1'])[0] === 303, 'старый пароль работает');
+check((int) $q('SELECT COUNT(*) n FROM clients')[0]['n'] === $clientsBefore + 1, 'второго клиента нет');
+check(!str_contains(http('GET', '/oplata/?zakaz=4', [], ['bo_order' => $r[3]['bo_order']])[2], '/parol/?t='), 'на странице возврата нет «Задать пароль» — пароль уже есть');
+
+echo "9. Закрытый доступ открывается\n";
+$db->prepare('INSERT INTO clients (login, email, name, password_hash, access_until, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    ->execute(['gleb', 'gleb@test.ru', 'Глеб', password_hash('Gleb-pass-1', PASSWORD_DEFAULT), time() - 100, time()]);
+$buy('gleb@test.ru');
+api_set('pay-5', ['status' => 'succeeded', 'paid' => true]);
+webhook('pay-5');
+$gleb = $q('SELECT * FROM clients WHERE login = ?', ['gleb'])[0];
+check((int) $gleb['access_until'] === 0 && password_verify('Gleb-pass-1', $gleb['password_hash']), 'доступ открыт, пароль прежний');
+
+echo "10. Лимит частоты и ловушка\n";
+check(str_contains($buy('dan@test.ru')[2], 'Слишком много попыток'), '6-й заказ за час с IP — отказ');
+$n = count($q('SELECT 1 FROM orders'));
+http('POST', '/oplata/', ['email' => 'bot@test.ru', 'offer' => '1', 'privacy' => '1', 'personal' => '1', 'website' => 'spam']);
+check(count($q('SELECT 1 FROM orders')) === $n, 'поле-ловушка — заказ не создан');
+
+echo "11. Забыли пароль\n";
+$before = count(mails());
+$a = http('POST', '/parol/', ['email' => 'gleb@test.ru']);
+$b2 = http('POST', '/parol/', ['email' => 'nobody@test.ru']);
+check(str_contains($a[2], 'Если эта почта есть') && str_contains($b2[2], 'Если эта почта есть'), 'ответ одинаковый для существующей и чужой почты');
+$m = mails();
+check(count($m) === $before + 1 && end($m)['to'] === 'gleb@test.ru' && link_from(end($m)['text']) !== '', 'письмо ушло только существующему клиенту');
+parse_str(parse_url(link_from(end($m)['text']), PHP_URL_QUERY), $g);
+check(!$q('SELECT 1 FROM password_tokens WHERE token_hash = ?', [$g['t']]) && $q('SELECT 1 FROM password_tokens WHERE token_hash = ?', [hash('sha256', $g['t'])]), 'в базе только хэш токена');
+http('POST', '/parol/', ['email' => 'gleb@test.ru']);
+http('POST', '/parol/', ['email' => 'gleb@test.ru']);
+check(count(mails()) === $before + 2, 'лимит: не больше 3 запросов в час');
+
+echo "12. Проверка IP уведомлений\n";
+check(ip_in_cidrs('185.71.76.5', YOOKASSA_IPS) && ip_in_cidrs('77.75.154.200', YOOKASSA_IPS) && ip_in_cidrs('77.75.156.35', YOOKASSA_IPS) && ip_in_cidrs('2a02:5180:0:1509::1', YOOKASSA_IPS), 'адреса ЮKassa пропускаются');
+check(!ip_in_cidrs('185.71.76.32', YOOKASSA_IPS) && !ip_in_cidrs('77.75.154.127', YOOKASSA_IPS) && !ip_in_cidrs('77.75.156.12', YOOKASSA_IPS) && !ip_in_cidrs('127.0.0.1', YOOKASSA_IPS) && !ip_in_cidrs('2a02:5181::1', YOOKASSA_IPS) && !ip_in_cidrs('мусор', YOOKASSA_IPS), 'чужие — нет');
+
+check(!preg_match('/(Fatal|Warning|Deprecated)/', (string) file_get_contents("$dir/site.log")), 'в логе сайта нет ошибок PHP');
+echo $failed ? "\nПРОВАЛЕНО: $failed\nЛоги: $dir\n" : "\nВсё прошло. Временная папка: $dir\n";
+exit($failed ? 1 : 0);

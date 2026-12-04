@@ -43,7 +43,9 @@ if (PHP_SAPI !== 'cli') { // при сборке в статику запрос�
 <div class="login__field">
 <div class="login__label-row">
 <label class="login__label" for="login-password">Пароль</label>
-<?php if ($support !== ''): ?>
+<?php if (smtp_configured()): ?>
+<a class="login__forgot" href="/parol/">Забыли пароль?</a>
+<?php elseif ($support !== ''): ?>
 <a class="login__forgot" href="mailto:<?= e($support) ?>?subject=<?= rawurlencode('Восстановление пароля') ?>">Забыли пароль?</a>
 <?php endif; ?>
 </div>
@@ -54,7 +56,7 @@ if (PHP_SAPI !== 'cli') { // при сборке в статику запрос�
 </div>
 <button class="btn login__submit" type="submit"><?= icon('door-closed', 'door-open') ?>Войти</button>
 </form>
-<p class="login__alt">Ещё нет доступа? <a href="/#dostup">Как получить доступ</a></p>
+<p class="login__alt">Ещё нет доступа? <a href="<?= e(payment_enabled() ? '/oplata/' : '/#dostup') ?>">Как получить доступ</a></p>
 </div>
 <div class="login__side" aria-hidden="true">
 <?= picture(content('hero')['image'], '45vw', '', 'loading="lazy" decoding="async"', 'login__bg') ?>

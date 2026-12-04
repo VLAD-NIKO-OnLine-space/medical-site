@@ -29,7 +29,7 @@
   unicode-range: U+20-7E, U+A0, U+A9, U+AB, U+AE, U+B0, U+B7, U+BB, U+D7, U+401, U+410-44F, U+451, U+2013-2014, U+2018-2019, U+201C-201E, U+2022, U+2026, U+2032-2033, U+20BD, U+2116, U+2212;
 }
 
-/* Unbounded 500 — только для акцентной строки заголовка первого экрана.
+/* Unbounded 500 — логотип и крупные цифры (номера глав, оценка, цена, 404). В заголовках не используется.
    Урезан до русского и латинского алфавита, цифр и знаков (18 КБ). */
 @font-face {
   font-family: "Unbounded";
@@ -37,14 +37,6 @@
   font-weight: 500;
   font-display: swap;
   src: url("../fonts/unbounded-500.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Unbounded Heavy";
-  font-style: normal;
-  font-weight: 800;
-  font-display: swap;
-  src: url("../fonts/unbounded-800.woff2") format("woff2");
 }
 
 /* запасной шрифт подогнан под размеры Inter — когда Inter догрузится, текст не прыгнет */
@@ -650,14 +642,10 @@ morph-icon {
   line-height: 1.12;
 }
 
-/* выделенная часть заголовков — широкий Unbounded с бирюзовым переливом; он крупнее Inter, поэтому кегль меньше.
+/* выделенная часть заголовков — тот же шрифт, кегль и начертание, что у заголовка, отличается только бирюзовым переливом.
    clone — при переносе перелив идёт по каждой строке отдельно */
 .text-accent {
   --accent-text-gradient: linear-gradient(100deg, #0e6c6d 0%, var(--accent-dark) 30%, #1f9f9c 62%, var(--accent-dark) 100%);
-  font-family: "Unbounded", "Inter", "Inter Fallback", sans-serif;
-  font-size: 0.82em;
-  font-weight: 500;
-  letter-spacing: -0.02em;
   color: var(--accent-dark);
   background: var(--accent-text-gradient);
   -webkit-background-clip: text;
@@ -4732,6 +4720,12 @@ button.cabinet__cover:focus-visible {
   font-weight: 600;
 }
 
+.login__hint {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
 .login__forgot {
   font-size: 15px;
   font-weight: 600;
@@ -4818,6 +4812,34 @@ button.cabinet__cover:focus-visible {
 .login__submit {
   min-height: 56px;
   margin-top: 4px;
+}
+
+.login__submit:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
+
+.login__check {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+.login__check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: var(--accent-dark);
+}
+
+.login__check a {
+  color: var(--accent-dark);
+  text-underline-offset: 3px;
 }
 
 .login__alt {
@@ -5525,9 +5547,6 @@ button.cabinet__cover:focus-visible {
     display: inline;
     margin-top: 0;
     padding-bottom: 0;
-    font-family: "Unbounded Heavy", "Unbounded", "Inter", "Inter Fallback", sans-serif;
-    font-size: min(0.78em, 6.3vw);
-    font-weight: inherit;
     background: none;
   }
 
@@ -5536,8 +5555,6 @@ button.cabinet__cover:focus-visible {
     background-image: var(--accent-text-gradient);
     -webkit-background-clip: text;
     background-clip: text;
-    transform: scaleY(1.2);
-    transform-origin: center 80%;
   }
 
   .hero__text,

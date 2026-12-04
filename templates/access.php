@@ -35,7 +35,7 @@ $docIcons = ['file-text', 'shield-check'];
 <?php endforeach; ?>
 </ul>
 <?php endif; ?>
-<a href="<?= e($c['button_href']) ?>" class="btn access-card__btn"><?= icon('lock', 'lock-open') ?><?= e($c['button_text']) ?></a>
+<a href="<?= e(buy_href()) ?>" class="btn access-card__btn"><?= icon('lock', 'lock-open') ?><?= e($c['button_text']) ?></a>
 <?php if ($c['docs']): ?>
 <div class="access-card__docs">
 <?php if ($c['docs_note'] !== ''): ?>

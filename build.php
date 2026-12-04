@@ -25,8 +25,8 @@ exec('rm -rf ' . escapeshellarg($dist));
 copy_dir(__DIR__ . '/public', $dist);
 
 foreach (pages() as $url => $file) {
-    // кабинету нужен вошедший клиент и PHP — в статике его нет
-    if ($url === '/kabinet/') {
+    // кабинету, оплате и паролю нужен PHP — в статике их нет
+    if (in_array($url, ['/kabinet/', '/oplata/', '/parol/'], true)) {
         continue;
     }
     write($dist . $url . 'index.html', render($file, $url));

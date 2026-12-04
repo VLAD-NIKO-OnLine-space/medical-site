@@ -18,3 +18,19 @@ if (form) {
     form.querySelector("[type=submit]").disabled = true;
   });
 }
+
+// оплата: кнопка неактивна, пока не отмечены все согласия (сервер всё равно проверяет их сам)
+const payForm = document.querySelector("[data-pay-form]");
+
+if (payForm) {
+  const submit = payForm.querySelector("[type=submit]");
+  const checks = [...payForm.querySelectorAll("input[type=checkbox][required]")];
+  const update = () => {
+    submit.disabled = !checks.every((c) => c.checked);
+  };
+  checks.forEach((c) => c.addEventListener("change", update));
+  update();
+  payForm.addEventListener("submit", () => {
+    submit.disabled = true;
+  });
+}

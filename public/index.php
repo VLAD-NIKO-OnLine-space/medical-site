@@ -39,6 +39,10 @@ if ($url === '/vyhod/') {
     exit;
 }
 
+if ($url === '/oplata/uvedomlenie/') {
+    payment_webhook();
+}
+
 if ($url === '/otzyv/') {
     require __DIR__ . '/../review-queue.php';
     review_endpoint();
