@@ -27,7 +27,9 @@ $docIcons = ['file-text', 'shield-check'];
 <p class="access-card__label"><?= e($c['card_label']) ?></p>
 <?php endif; ?>
 <h3 class="access-card__title"><?= e(typo($c['card_title'])) ?></h3>
-<p class="access-card__price"><?= e(str_replace(" ", "\u{A0}", $c["price"])) ?></p>
+<?php if (price_text() !== ''): ?>
+<p class="access-card__price"><?= e(price_text()) ?></p>
+<?php endif; ?>
 <?php if ($c['features']): ?>
 <ul class="access-card__features">
 <?php foreach ($c['features'] as $i => $feature): ?>

@@ -401,6 +401,23 @@ http('POST', '/admin/pokupateli/', ['csrf' => $csrf, 'action' => 'client_access'
 $r = http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => 'Anna-own-777']);
 check(str_contains(http('GET', '/kabinet/', [], ['bo_auth' => $r[3]['bo_auth']])[2], 'Доступ открыт'), 'открыть доступ: снова бессрочный');
 
+echo "15. Админка: цена — одна на весь сайт и на оплату\n";
+file_put_contents("$dir/payment-config.php", '<?php return ' . var_export($config, true) . ';'); // боевые (не test_) ключи — форма видна всем
+check(str_contains(http('GET', '/')[2], "5\u{A0}000\u{A0}₽"), 'по умолчанию на сайте 5 000 ₽');
+$page = http('GET', '/admin/cena/', [], $adm)[2];
+check(str_contains($page, 'Цена, ₽') && str_contains($page, 'name="content[price][amount]"'), 'вкладка «Цена»: одно поле');
+http('POST', '/admin/cena/', ['csrf' => $csrfOf($page), 'action' => 'save', 'content' => ['price' => ['amount' => 'abc']]], $adm);
+check(payment_amount() === 5000 && str_contains(http('GET', '/')[2], "5\u{A0}000\u{A0}₽"), 'неверная цена не сохраняется');
+http('POST', '/admin/cena/', ['csrf' => $csrfOf($page), 'action' => 'save', 'content' => ['price' => ['amount' => '7 490 ₽']]], $adm);
+$home = http('GET', '/')[2];
+check(str_contains($home, "7\u{A0}490\u{A0}₽") && !str_contains($home, "5\u{A0}000\u{A0}₽"), '«7 490 ₽» из админки → на главной 7 490 ₽, старой цены нет');
+check(str_contains(http('GET', '/oplata/')[2], "Оплатить 7\u{A0}490\u{A0}₽"), 'кнопка на форме оплаты — новая цена');
+$db->exec('UPDATE orders SET created_at = created_at - 7200'); // снять лимит заказов с IP
+$n = count(api_state()['requests']);
+$buy('price@test.ru');
+$req = api_state()['requests'][$n] ?? ['body' => []];
+check(($req['body']['amount'] ?? null) === ['value' => '7490.00', 'currency' => 'RUB'] && ($req['body']['receipt']['items'][0]['amount']['value'] ?? '') === '7490.00', 'ЮKassa получает 7490.00 — ту же цену, что на сайте, и в чеке тоже');
+
 check(!preg_match('/(Fatal|Warning|Deprecated)/', (string) file_get_contents("$dir/site.log")), 'в логе сайта нет ошибок PHP');
 echo $failed ? "\nПРОВАЛЕНО: $failed\nЛоги: $dir\n" : "\nВсё прошло. Временная папка: $dir\n";
 exit($failed ? 1 : 0);

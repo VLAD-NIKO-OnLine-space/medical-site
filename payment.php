@@ -24,11 +24,18 @@ function payment_config(): array
     return $c;
 }
 
-/** Сумма к оплате в рублях из поля «Сумма к оплате» (не из текста цены); null — поле заполнено неверно. */
+/** Цена доступа в рублях из админки (вкладка «Цена») — её показывает сайт и её же списывает ЮKassa; null — поле заполнено неверно. */
 function payment_amount(): ?int
 {
-    $v = content('access')['amount'];
+    $v = content('price')['amount'];
     return preg_match('/^[1-9]\d{0,6}$/D', $v) ? (int) $v : null;
+}
+
+/** Цена для показа на сайте: «5 000 ₽» с неразрывными пробелами. */
+function price_text(): string
+{
+    $amount = payment_amount();
+    return $amount === null ? '' : number_format($amount, 0, '', "\u{A0}") . "\u{A0}₽";
 }
 
 /** Ключи тестового магазина (test_…): платежи ненастоящие, а доступ после них — настоящий. */

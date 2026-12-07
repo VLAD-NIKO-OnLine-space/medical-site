@@ -51,7 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     header('Location: /kabinet/', true, 303);
     exit;
 }
-$amount = number_format(payment_amount(), 0, '', "\u{A0}") . "\u{A0}₽";
+$amount = price_text();
 $consents = [
     'offer' => ['Принимаю условия ', 'публичной оферты', '/usloviya/'],
     'privacy' => ['Ознакомлен(а) с ', 'политикой обработки персональных данных', '/konfidencialnost/'],

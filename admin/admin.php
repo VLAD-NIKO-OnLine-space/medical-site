@@ -10,6 +10,7 @@ const ADMIN_SECTIONS = [
     '/admin/stranicy/' => ['pages', 'Страницы'],
     '/admin/chaty/' => ['chats', 'Чаты'],
     '/admin/pokupateli/' => ['clients', 'Покупатели'],
+    '/admin/cena/' => ['price', 'Цена'],
 ];
 const LOGIN_LIMIT = 5;
 const LOGIN_WINDOW = 900;
@@ -72,6 +73,13 @@ function validate_field(array $f, mixed $v, string $name, array &$errors): mixed
             $v = is_string($v) ? $v : '';
             if (!in_array($v, ['1', '2', '3', '4', '5'], true)) {
                 $errors[$name] = 'Выберите оценку от 1 до 5.';
+            }
+            return $v;
+        case 'money':
+            // «5 000 ₽», «5000 руб.» → 5000: пробелы и рубли отбрасываем, остаётся целое число
+            $v = preg_replace('/[\s\x{A0}\x{202F}₽]+|руб\.?|р\.$/ui', '', is_string($v) ? $v : '');
+            if (!preg_match('/^[1-9]\d{0,6}$/D', $v)) {
+                $errors[$name] = 'Укажите цену целым числом рублей, например 5000.';
             }
             return $v;
         case 'url':
@@ -140,7 +148,11 @@ function field_html(array $f, mixed $value, string $name, array $errors): string
             $input = '<select class="field__input"' . $attrs . '>' . $options . '</select>';
             break;
         default:
-            $extra = $f['type'] === 'url' ? ' inputmode="url" spellcheck="false" autocomplete="off"' : '';
+            $extra = match ($f['type']) {
+                'url' => ' inputmode="url" spellcheck="false" autocomplete="off"',
+                'money' => ' inputmode="numeric" autocomplete="off"',
+                default => '',
+            };
             $input = '<input class="field__input" type="text" value="' . e($value) . '"' . $attrs . $required . $extra . '>';
     }
     return '<div class="field' . ($f['type'] === 'textarea' ? ' field--wide' : '') . '">'
