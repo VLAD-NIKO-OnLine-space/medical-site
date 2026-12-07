@@ -17,7 +17,7 @@ function payment_config(): array
         $c = (is_file($file) ? require $file : []) + [
             'shop_id' => '', 'secret_key' => '', 'api_url' => 'https://api.yookassa.ru/v3',
             'vat_code' => 1, 'payment_subject' => 'service', 'payment_mode' => 'full_payment',
-            'webhook_check_ip' => true, 'smtp' => [],
+            'webhook_check_ip' => true, 'tester_key' => '', 'smtp' => [],
         ];
         $c['smtp'] += ['host' => '', 'port' => 465, 'secure' => 'ssl', 'user' => '', 'pass' => '', 'from' => '', 'from_name' => content('site')['name']];
     }
@@ -31,10 +31,25 @@ function payment_amount(): ?int
     return preg_match('/^[1-9]\d{0,6}$/D', $v) ? (int) $v : null;
 }
 
+/** Ключи тестового магазина (test_…): платежи ненастоящие, а доступ после них — настоящий. */
+function payment_test_mode(): bool
+{
+    return str_starts_with(payment_config()['secret_key'], 'test_');
+}
+
+/** Браузер тестировщика: cookie bo_tester совпадает с tester_key (ставится ссылкой /oplata/?tester=ключ). */
+function payment_tester(): bool
+{
+    $key = payment_config()['tester_key'];
+    $cookie = $_COOKIE['bo_tester'] ?? '';
+    return strlen($key) >= 16 && is_string($cookie) && hash_equals($key, $cookie);
+}
+
 function payment_enabled(): bool
 {
     $c = payment_config();
-    return $c['shop_id'] !== '' && $c['secret_key'] !== '' && payment_amount() !== null;
+    // с тестовыми ключами оплата видна только тестировщику — иначе любой получит доступ по тестовой карте
+    return $c['shop_id'] !== '' && $c['secret_key'] !== '' && payment_amount() !== null && (!payment_test_mode() || payment_tester());
 }
 
 /** Куда ведёт «Купить доступ»: на форму оплаты или, пока оплата не подключена, по ссылке из админки. */
@@ -193,6 +208,17 @@ function payment_sync(array $order): ?string
     return $status;
 }
 
+/** Пароль для письма: 10 знаков без похожих (0/O, 1/l/I) — его переписывают руками. */
+function readable_password(): string
+{
+    $abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    $p = '';
+    for ($i = 0; $i < 10; $i++) {
+        $p .= $abc[random_int(0, strlen($abc) - 1)];
+    }
+    return $p;
+}
+
 /** Оплата подтверждена: открыть доступ (ровно один раз на заказ) и отправить письмо. */
 function payment_grant(array $order): void
 {
@@ -211,9 +237,10 @@ function payment_grant(array $order): void
         $q->closeCursor();
         $new = !$client;
         if ($new) {
-            // пароль никто не знает: клиент задаст свой по одноразовой ссылке
+            // пароль открытым текстом есть только в письме покупателю: в базе хэш, в лог не пишется
+            $password = readable_password();
             $db->prepare('INSERT INTO clients (login, email, name, password_hash, access_until, created_at) VALUES (?, ?, ?, ?, 0, ?)')
-                ->execute([$order['email'], $order['email'], $order['name'] !== '' ? $order['name'] : 'Участник', password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT), time()]);
+                ->execute([$order['email'], $order['email'], $order['name'] !== '' ? $order['name'] : 'Участник', password_hash($password, PASSWORD_DEFAULT), time()]);
             $clientId = (int) $db->lastInsertId();
         } else {
             $clientId = (int) $client['id'];
@@ -229,14 +256,16 @@ function payment_grant(array $order): void
     }
     payment_log("заказ {$order['id']}: оплачен, доступ открыт клиенту $clientId" . ($new ? ' (новый)' : ''));
     $site = site()['domain'];
-    $link = $site . '/parol/?t=' . password_token($clientId);
     $name = content('site')['name'];
     $support = content('footer')['email'];
     $body = 'Здравствуйте' . ($order['name'] !== '' ? ", {$order['name']}" : '') . "!\n\n"
-        . "Оплата прошла, доступ к видеогиду «{$name}» открыт.\n\n"
+        . "Спасибо за покупку! Доступ к видеогиду «{$name}» открыт и действует бессрочно.\n\n"
         . ($new
-            ? "Чтобы войти, задайте пароль по ссылке (она действует 7 дней и срабатывает один раз):\n$link\n\nДальше входите на сайт по почте {$order['email']} и паролю: $site/vhod/"
-            : "Входите на сайт по почте {$order['email']} и своему паролю: $site/vhod/\n\nЕсли не помните пароль, задайте новый по ссылке (действует 7 дней, срабатывает один раз):\n$link")
+            ? "Данные для входа в личный кабинет:\n\nАдрес: $site/vhod/\nЛогин: {$order['email']}\nПароль: $password\n\n"
+                . 'Сохраните это письмо. Сменить пароль можно на странице входа — ссылка «Забыли пароль?».'
+            // у клиента уже есть свой пароль — не меняем его, только напоминаем и даём ссылку на новый
+            : "Входите в личный кабинет по почте {$order['email']} и своему паролю: $site/vhod/\n\n"
+                . "Если не помните пароль, задайте новый по ссылке (действует 7 дней, срабатывает один раз):\n$site/parol/?t=" . password_token($clientId))
         . "\n\nКассовый чек придёт отдельным письмом от ЮKassa."
         . ($support !== '' ? "\nЕсли что-то не получается, напишите нам: $support" : '') . "\n";
     if (smtp_send($order['email'], "Доступ к видеогиду «{$name}» открыт", $body)) {

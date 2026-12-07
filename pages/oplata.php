@@ -4,6 +4,14 @@
 if (PHP_SAPI === 'cli') {
     return; // в статической сборке оплаты нет — нужен сервер с PHP
 }
+// тестовый магазин: /oplata/?tester=ключ из payment-config.php открывает оплату этому браузеру на 30 дней
+$tester = $_GET['tester'] ?? null;
+if (is_string($tester) && payment_test_mode() && strlen(payment_config()['tester_key']) >= 16 && hash_equals(payment_config()['tester_key'], $tester)) {
+    $https = ($_SERVER['HTTPS'] ?? '') !== '' && $_SERVER['HTTPS'] !== 'off';
+    setcookie('bo_tester', $tester, ['expires' => time() + 30 * 86400, 'path' => '/', 'httponly' => true, 'samesite' => 'Lax', 'secure' => $https]);
+    header('Location: /oplata/', true, 303);
+    exit;
+}
 if (!payment_enabled()) {
     header('Location: /#dostup', true, 303);
     exit;
@@ -30,11 +38,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             default => payment_sync($order),
         };
         if ($status === 'succeeded') {
-            $q = payment_db()->prepare('SELECT new_client, client_id FROM orders WHERE id = ?');
+            $q = payment_db()->prepare('SELECT new_client, client_id, mailed FROM orders WHERE id = ?');
             $q->execute([$order['id']]);
             $order = $q->fetch() + $order;
-            // новый клиент ещё не задал пароль — даём ссылку прямо здесь (письмо могло не дойти)
-            if ($order['new_client']) {
+            // логин и пароль ушли письмом; не ушло — новому клиенту даём задать пароль прямо здесь
+            if ($order['new_client'] && !$order['mailed']) {
                 $passwordLink = '/parol/?t=' . password_token((int) $order['client_id']);
             }
         }
@@ -60,12 +68,18 @@ $notice = static function (string $text, bool $bad = false): string {
 <h1 class="login__title" id="pay-title"><?= $status === 'succeeded' ? 'Оплата <span class="text-accent">прошла</span>' : 'Оплата <span class="text-accent">доступа</span>' ?></h1>
 <div class="login__form">
 <?php if (!$order): ?>
-<?= $notice('Этот заказ открыт в другом браузере. Если вы оплатили доступ, письмо со ссылкой придёт на почту, указанную при оплате.' . ($support !== '' ? " Если письма нет в течение часа, напишите на $support." : '')) ?>
+<?= $notice('Этот заказ открыт в другом браузере. Если вы оплатили доступ, письмо с данными для входа придёт на почту, указанную при оплате.' . ($support !== '' ? " Если письма нет в течение часа, напишите на $support." : '')) ?>
 <a class="btn login__submit" href="/vhod/"><?= icon('door-closed', 'door-open') ?>Войти</a>
 <?php elseif ($status === 'succeeded'): ?>
-<?= $notice('Доступ открыт. На почту ' . $order['email'] . ' отправлено письмо, кассовый чек пришлёт ЮKassa.') ?>
+<?= $notice('Спасибо за покупку! Доступ открыт. ' . match (true) {
+    $order['mailed'] && $order['new_client'] => "Логин и пароль для входа отправлены на {$order['email']} — если письма нет, проверьте папку «Спам». Кассовый чек пришлёт ЮKassa.",
+    (bool) $order['mailed'] => "Письмо отправлено на {$order['email']}, кассовый чек пришлёт ЮKassa.",
+    default => "Кассовый чек ЮKassa пришлёт на {$order['email']}.",
+}) ?>
 <?php if ($passwordLink): ?>
 <a class="btn login__submit" href="<?= e($passwordLink) ?>"><?= icon('lock', 'lock-open') ?>Задать пароль</a>
+<?php elseif ($order['mailed'] && $order['new_client'] && !$me): ?>
+<a class="btn login__submit" href="/vhod/"><?= icon('door-closed', 'door-open') ?>Войти</a>
 <?php else: ?>
 <a class="btn login__submit" href="/kabinet/"><?= icon('door-closed', 'door-open') ?>В кабинет</a>
 <?php endif; ?>
@@ -83,6 +97,9 @@ $notice = static function (string $text, bool $bad = false): string {
 <h1 class="login__title" id="pay-title">Оплата <span class="text-accent">доступа</span></h1>
 <p class="login__lead"><?= e(typo($a['card_title'])) ?> — <strong><?= $amount ?></strong>. <?= e(typo('Оплата разовая, картой или через СБП на странице ЮKassa. На почту придут чек и ссылка для входа в кабинет.')) ?></p>
 <form class="login__form" method="post" action="/oplata/" data-pay-form>
+<?php if (payment_test_mode()): ?>
+<?= $notice('Тестовый магазин ЮKassa: деньги не списываются, платите тестовой картой. Эту форму видите только вы.') ?>
+<?php endif; ?>
 <?php if ($error !== null): ?>
 <?= $notice($error, true) ?>
 <?php endif; ?>

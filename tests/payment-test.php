@@ -81,7 +81,8 @@ require "$root/lib.php";
 payment_db(); // таблицы заказов создаются при первом обращении — тесту нужны сразу
 $env = getenv() + ['BO_DATA_DIR' => "$dir/data", 'BO_PAYMENT_CONFIG' => "$dir/payment-config.php", 'BO_TEST_DIR' => $dir];
 $procs = [
-    proc_open([PHP_BINARY, '-S', "127.0.0.1:$sitePort", '-t', "$root/public", "$root/public/index.php"], [1 => ['file', "$dir/site.log", 'a'], 2 => ['file', "$dir/site.log", 'a']], $p, null, $env),
+    // revalidate_freq=0: шаг 13 переписывает payment-config.php на лету, сайт должен сразу видеть новую версию
+    proc_open([PHP_BINARY, '-d', 'opcache.revalidate_freq=0', '-S', "127.0.0.1:$sitePort", '-t', "$root/public", "$root/public/index.php"], [1 => ['file', "$dir/site.log", 'a'], 2 => ['file', "$dir/site.log", 'a']], $p, null, $env),
     proc_open([PHP_BINARY, '-S', "127.0.0.1:$apiPort", __FILE__], [1 => ['file', "$dir/api.log", 'a'], 2 => ['file', "$dir/api.log", 'a']], $p, null, $env),
     proc_open([PHP_BINARY, __FILE__, '--smtp', (string) $smtpPort, "$dir/mail.log"], [], $p, null, $env),
 ];
@@ -206,8 +207,19 @@ $anna = $q('SELECT * FROM clients WHERE login = ?', ['anna@test.ru'])[0] ?? null
 check($anna && $anna['email'] === 'anna@test.ru' && $anna['name'] === 'Анна' && (int) $anna['access_until'] === 0, 'клиент создан: логин = почта, доступ бессрочный');
 check($order(1)['status'] === 'succeeded' && (int) $order(1)['client_id'] === (int) $anna['id'] && $order(1)['paid_at'] !== null, 'заказ succeeded, client_id, paid_at');
 $m = mails();
-check(count($m) === 1 && $m[0]['to'] === 'anna@test.ru' && str_contains($m[0]['head'], 'Subject: =?UTF-8?B?') && link_from($m[0]['text']) !== '', 'письмо со ссылкой задания пароля (UTF-8 тема)');
-check(str_contains($m[0]['text'], 'bestoncolog@mail.ru'), 'в письме адрес поддержки');
+preg_match('/^Пароль: (\S+)$/mu', $m[0]['text'] ?? '', $pw);
+$mailPassword = $pw[1] ?? '';
+check(count($m) === 1 && $m[0]['to'] === 'anna@test.ru' && str_contains($m[0]['head'], 'Subject: =?UTF-8?B?'), 'письмо покупателю (UTF-8 тема)');
+check(str_contains($m[0]['text'], 'Спасибо за покупку') && str_contains($m[0]['text'], "Логин: anna@test.ru\n") && str_contains($m[0]['text'], 'https://bestoncolog.ru/vhod/')
+    && preg_match('/^[a-km-zA-HJ-NP-Z2-9]{10}$/D', $mailPassword) === 1 && link_from($m[0]['text']) === '', 'в письме «спасибо», адрес входа, логин и пароль из 10 знаков без похожих');
+check(password_verify($mailPassword, $q('SELECT password_hash FROM clients WHERE id = ?', [$anna['id']])[0]['password_hash']), 'пароль из письма совпадает с хэшем в базе');
+check(!str_contains((string) @file_get_contents("$dir/data/payments.log"), $mailPassword), 'пароля нет в payments.log');
+check(str_contains($m[0]['text'], 'bestoncolog@yandex.com'), 'в письме адрес поддержки из подвала');
+$offer = http('GET', '/usloviya/')[2];
+check(str_contains($offer, 'bestoncolog@yandex.com') && !str_contains($offer, 'mail.ru'), 'оферта: почта из подвала, вписанного mail.ru нет');
+check(str_contains($offer, 'редакция от 7 декабря 2026 г.'), 'оферта: новая редакция 7 декабря');
+$r = http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => $mailPassword]);
+check($r[0] === 303 && location($r) === '/kabinet/' && isset($r[3]['bo_auth']), 'вход по логину и паролю из письма');
 check(webhook('pay-1') === 200 && (int) $q('SELECT COUNT(*) n FROM clients')[0]['n'] === $clientsBefore + 1 && count(mails()) === 1, 'повторный вебхук: ни второго клиента, ни второго письма');
 
 echo "4. Подделки и canceled\n";
@@ -231,13 +243,17 @@ check(str_contains($r[2], 'другом браузере') && !str_contains($r[2
 $r = http('GET', '/oplata/?zakaz=1', [], ['bo_order' => str_repeat('0', 64)]);
 check(!str_contains($r[2], '/parol/?t='), 'с чужой cookie — тоже нет');
 $r = http('GET', '/oplata/?zakaz=1', [], ['bo_order' => $browserA]);
-check(str_contains($r[2], 'Задать пароль') && preg_match('~href="(/parol/\?t=[0-9a-f]{64})"~', $r[2], $pm) === 1, 'браузер покупателя видит «Задать пароль»');
+check(str_contains($r[2], 'пароль для входа отправлены') && str_contains($r[2], 'href="/vhod/"') && !str_contains($r[2], '/parol/?t='), 'письмо ушло — «логин и пароль отправлены» и «Войти», без ссылки на пароль');
+$db->exec('UPDATE orders SET mailed = 0 WHERE id = 1');
+$r = http('GET', '/oplata/?zakaz=1', [], ['bo_order' => $browserA]);
+check(!str_contains($r[2], 'отправлены') && str_contains($r[2], 'Задать пароль') && preg_match('~href="(/parol/\?t=[0-9a-f]{64})"~', $r[2], $pm) === 1, 'письмо не ушло — письмо не обещаем, «Задать пароль» на месте');
 $pageLink = $pm[1] ?? '';
+preg_match('~href="(/parol/\?t=[0-9a-f]{64})"~', http('GET', '/oplata/?zakaz=1', [], ['bo_order' => $browserA])[2], $pm);
+$link = $pm[1] ?? '';
 
 echo "6. Задание пароля по ссылке\n";
-$link = link_from(mails()[0]['text']);
 $r = http('GET', $link);
-check($r[0] === 200 && str_contains($r[2], 'Сохранить и войти'), 'ссылка из письма открывает форму пароля');
+check($r[0] === 200 && str_contains($r[2], 'Сохранить и войти'), 'ссылка со страницы возврата открывает форму пароля');
 parse_str(parse_url($link, PHP_URL_QUERY), $t);
 check(str_contains(http('POST', '/parol/', ['t' => $t['t'], 'password' => 'short', 'password2' => 'short'])[2], "8\u{A0}символов")
     && $q('SELECT 1 FROM password_tokens WHERE token_hash = ?', [hash('sha256', $t['t'])]), 'короткий пароль — ошибка, ссылка ещё жива');
@@ -246,8 +262,10 @@ $annaAuth = $r[3]['bo_auth'] ?? '';
 check($r[0] === 303 && location($r) === '/kabinet/' && $annaAuth !== '', 'пароль задан → вход (cookie bo_auth) и редирект в /kabinet/');
 check(str_contains(http('GET', '/kabinet/', [], ['bo_auth' => $annaAuth])[2], 'Доступ открыт'), 'кабинет: «Доступ открыт»');
 check(str_contains(http('POST', '/parol/', ['t' => $t['t'], 'password' => 'Other-pass-2', 'password2' => 'Other-pass-2'])[2], 'устарела или уже использована'), 'повторно та же ссылка не работает');
-check(str_contains(http('GET', $pageLink)[2], 'устарела или уже использована'), 'ссылка со страницы возврата после смены пароля тоже погашена');
+check(str_contains(http('GET', $pageLink)[2], 'устарела или уже использована'), 'другая выданная ссылка после смены пароля тоже погашена');
 check(!str_contains(http('GET', '/oplata/?zakaz=1', [], ['bo_order' => $browserA])[2], '/parol/?t='), 'страница возврата больше не выдаёт ссылку');
+check(http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => $mailPassword])[0] === 200, 'пароль из письма после смены больше не подходит');
+$db->exec('UPDATE orders SET mailed = 1 WHERE id = 1');
 
 echo "7. Вход по почте и паролю\n";
 $r = http('POST', '/vhod/', ['login' => 'ANNA@test.ru', 'password' => 'Anna-pass-1']);
@@ -263,6 +281,9 @@ check($q('SELECT password_hash FROM clients WHERE id = ?', [$anna['id']])[0]['pa
 check(str_contains(http('GET', '/kabinet/', [], ['bo_auth' => $annaAuth2])[2], 'Доступ открыт'), 'вход не сброшен — сессия жива');
 check(http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => 'Anna-pass-1'])[0] === 303, 'старый пароль работает');
 check((int) $q('SELECT COUNT(*) n FROM clients')[0]['n'] === $clientsBefore + 1, 'второго клиента нет');
+$last = mails();
+$last = end($last);
+check($last['to'] === 'anna@test.ru' && !str_contains($last['text'], 'Пароль:') && str_contains($last['text'], 'своему паролю') && link_from($last['text']) !== '', 'письмо без нового пароля: «своим паролем» и ссылка, если забыли');
 check(!str_contains(http('GET', '/oplata/?zakaz=4', [], ['bo_order' => $r[3]['bo_order']])[2], '/parol/?t='), 'на странице возврата нет «Задать пароль» — пароль уже есть');
 
 echo "9. Закрытый доступ открывается\n";
@@ -296,6 +317,23 @@ check(count(mails()) === $before + 2, 'лимит: не больше 3 запр�
 echo "12. Проверка IP уведомлений\n";
 check(ip_in_cidrs('185.71.76.5', YOOKASSA_IPS) && ip_in_cidrs('77.75.154.200', YOOKASSA_IPS) && ip_in_cidrs('77.75.156.35', YOOKASSA_IPS) && ip_in_cidrs('2a02:5180:0:1509::1', YOOKASSA_IPS), 'адреса ЮKassa пропускаются');
 check(!ip_in_cidrs('185.71.76.32', YOOKASSA_IPS) && !ip_in_cidrs('77.75.154.127', YOOKASSA_IPS) && !ip_in_cidrs('77.75.156.12', YOOKASSA_IPS) && !ip_in_cidrs('127.0.0.1', YOOKASSA_IPS) && !ip_in_cidrs('2a02:5181::1', YOOKASSA_IPS) && !ip_in_cidrs('мусор', YOOKASSA_IPS), 'чужие — нет');
+
+echo "13. Тестовый магазин (ключ test_…): оплата только у тестировщика\n";
+$config = require "$dir/payment-config.php";
+file_put_contents("$dir/payment-config.php", '<?php return ' . var_export(['secret_key' => 'test_secret', 'tester_key' => 'tester-key-0123456789'] + $config, true) . ';');
+check(!str_contains(http('GET', '/')[2], 'href="/oplata/"'), 'посетитель: «Купить доступ» не ведёт на /oplata/');
+$r = http('GET', '/oplata/');
+check($r[0] === 303 && location($r) === '/#dostup', 'посетитель: /oplata/ — редирект на /#dostup');
+$r = http('GET', '/oplata/?tester=wrong-key-0123456789');
+check(location($r) === '/#dostup' && !isset($r[3]['bo_tester']), 'неверный ключ тестировщика — cookie нет');
+$r = http('GET', '/oplata/?tester=tester-key-0123456789');
+$tester = ['bo_tester' => $r[3]['bo_tester'] ?? ''];
+check($r[0] === 303 && location($r) === '/oplata/' && $tester['bo_tester'] === 'tester-key-0123456789', 'верный ключ — cookie bo_tester и переход на форму');
+check(str_contains(http('GET', '/', [], $tester)[2], 'href="/oplata/" class="btn access-card__btn"'), 'тестировщик: «Купить доступ» ведёт на /oplata/');
+$r = http('GET', '/oplata/', [], $tester);
+check($r[0] === 200 && str_contains($r[2], 'Тестовый магазин'), 'тестировщик: форма с пометкой «Тестовый магазин»');
+file_put_contents("$dir/payment-config.php", '<?php return ' . var_export(['secret_key' => 'test_secret', 'tester_key' => 'short'] + $config, true) . ';');
+check(location(http('GET', '/oplata/', [], ['bo_tester' => 'short'])) === '/#dostup', 'ключ тестировщика короче 16 символов не работает');
 
 check(!preg_match('/(Fatal|Warning|Deprecated)/', (string) file_get_contents("$dir/site.log")), 'в логе сайта нет ошибок PHP');
 echo $failed ? "\nПРОВАЛЕНО: $failed\nЛоги: $dir\n" : "\nВсё прошло. Временная папка: $dir\n";

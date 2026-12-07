@@ -11,6 +11,9 @@ return [
     'vat_code' => 1,
     'payment_subject' => 'service',
     'payment_mode' => 'full_payment',
+    // тестовый магазин (secret_key начинается с test_): оплата видна только браузеру, открывшему
+    // https://bestoncolog.ru/oplata/?tester=<tester_key>; остальным — как без ключей. Ключ — от 16 символов
+    'tester_key' => '',
     // уведомления принимаются только с адресов ЮKassa; false — только для локального теста
     'webhook_check_ip' => true,
     // почта для писем покупателям; пусто в host — письма не отправляются (ошибка в data/payments.log)
