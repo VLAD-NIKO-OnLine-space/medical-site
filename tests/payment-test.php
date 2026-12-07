@@ -73,7 +73,7 @@ copy("$root/data/site.sqlite", "$dir/data/site.sqlite");
 [$sitePort, $apiPort, $smtpPort] = [18000 + rand(0, 900), 19000 + rand(0, 900), 20000 + rand(0, 900)];
 file_put_contents("$dir/payment-config.php", '<?php return ' . var_export([
     'shop_id' => 'test-shop', 'secret_key' => 'test-secret', 'api_url' => "http://127.0.0.1:$apiPort/v3",
-    'webhook_check_ip' => false,
+    'webhook_check_ip' => false, 'notify_email' => 'owner@test.ru',
     'smtp' => ['host' => '127.0.0.1', 'port' => $smtpPort, 'secure' => 'none', 'user' => 'robot@test.ru', 'pass' => 'smtp-pass', 'from' => 'robot@test.ru'],
 ], true) . ';');
 putenv("BO_DATA_DIR=$dir/data");
@@ -149,7 +149,8 @@ function webhook(string $id, string $event = 'payment.succeeded'): int
     return http('POST', '/oplata/uvedomlenie/', [], [], ['Content-Type: application/json'], json_encode(['type' => 'notification', 'event' => $event,
         'object' => ['id' => $id, 'status' => 'succeeded', 'paid' => true, 'amount' => ['value' => '5000.00', 'currency' => 'RUB']]]))[0];
 }
-function mails(): array
+/** Письма покупателям; $owner — письма владельцу о продажах (на owner@test.ru). */
+function mails(bool $owner = false): array
 {
     global $dir;
     $out = [];
@@ -174,7 +175,9 @@ function mails(): array
         } else {
             $text = base64_decode($body);
         }
-        $out[] = ['to' => $to[1], 'head' => $head, 'text' => $text, 'html' => $html];
+        if (($to[1] === 'owner@test.ru') === $owner) {
+            $out[] = ['to' => $to[1], 'head' => $head, 'text' => $text, 'html' => $html];
+        }
     }
     return $out;
 }
@@ -244,13 +247,16 @@ check(str_contains($m[0]['text'], 'Спасибо за покупку') && str_c
     && preg_match('/^[a-km-zA-HJ-NP-Z2-9]{10}$/D', $mailPassword) === 1 && link_from($m[0]['text']) === '', 'в письме «спасибо», адрес входа, логин и пароль из 10 знаков без похожих');
 check(password_verify($mailPassword, $q('SELECT password_hash FROM clients WHERE id = ?', [$anna['id']])[0]['password_hash']), 'пароль из письма совпадает с хэшем в базе');
 check(!str_contains((string) @file_get_contents("$dir/data/payments.log"), $mailPassword), 'пароля нет в payments.log');
+$own = mails(true);
+check(count($own) === 1 && str_contains($own[0]['text'], 'Заказ: №1') && str_contains($own[0]['text'], 'anna@test.ru (Анна)') && str_contains($own[0]['text'], "Сумма: 5 000 ₽\n")
+    && str_contains($own[0]['text'], 'Письмо покупателю: ушло') && !str_contains($own[0]['text'], $mailPassword) && !site_links($own[0]['text']), 'владельцу — письмо о продаже: заказ, сумма, покупатель, без пароля и ссылок');
 check(str_contains($m[0]['text'], 'bestoncolog@yandex.com'), 'в письме адрес поддержки из подвала');
 $offer = http('GET', '/usloviya/')[2];
 check(str_contains($offer, 'bestoncolog@yandex.com') && !str_contains($offer, 'mail.ru'), 'оферта: почта из подвала, вписанного mail.ru нет');
 check(str_contains($offer, 'редакция от 7 декабря 2026 г.'), 'оферта: новая редакция 7 декабря');
 $r = http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => $mailPassword]);
 check($r[0] === 303 && location($r) === '/kabinet/' && isset($r[3]['bo_auth']), 'вход по логину и паролю из письма');
-check(webhook('pay-1') === 200 && (int) $q('SELECT COUNT(*) n FROM clients')[0]['n'] === $clientsBefore + 1 && count(mails()) === 1, 'повторный вебхук: ни второго клиента, ни второго письма');
+check(webhook('pay-1') === 200 && (int) $q('SELECT COUNT(*) n FROM clients')[0]['n'] === $clientsBefore + 1 && count(mails()) === 1 && count(mails(true)) === 1, 'повторный вебхук: ни второго клиента, ни второго письма — ни покупателю, ни владельцу');
 
 echo "4. Подделки и canceled\n";
 $r = $buy('boris@test.ru', '', ['bo_order' => $browserA]);
@@ -264,7 +270,7 @@ $buy('vera@test.ru');
 check(webhook('pay-3') === 200 && $order(3)['status'] === 'pending' && !$q('SELECT 1 FROM clients WHERE login = ?', ['vera@test.ru']), 'API отдаёт pending (а тело — succeeded) — доступ не открыт');
 api_set('pay-3', ['status' => 'canceled']);
 check(webhook('pay-3', 'payment.canceled') === 200 && $order(3)['status'] === 'canceled', 'canceled — заказ отменён');
-check(count(mails()) === 1, 'писем по подделкам не ушло');
+check(count(mails()) === 1 && count(mails(true)) === 1, 'писем по подделкам не ушло — ни покупателю, ни владельцу');
 check(http('POST', '/oplata/uvedomlenie/', [], [], ['Content-Type: application/json'], '{"object":{"id":"../../x"}}')[0] === 400, 'мусорный id в уведомлении — 400');
 
 echo "5. Страница возврата\n";

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily backup of medical-site SQLite and uploads
+
+[Timer]
+OnCalendar=*-*-* 04:17:00 UTC
+RandomizedDelaySec=7min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

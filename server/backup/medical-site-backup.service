@@ -1,0 +1,12 @@
+[Unit]
+Description=Back up medical-site SQLite, payments log and uploads
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/medical-site-backup
+Nice=10
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/backups/medical-site

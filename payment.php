@@ -17,7 +17,7 @@ function payment_config(): array
         $c = (is_file($file) ? require $file : []) + [
             'shop_id' => '', 'secret_key' => '', 'api_url' => 'https://api.yookassa.ru/v3',
             'vat_code' => 1, 'payment_subject' => 'service', 'payment_mode' => 'full_payment',
-            'webhook_check_ip' => true, 'tester_key' => '', 'smtp' => [],
+            'webhook_check_ip' => true, 'tester_key' => '', 'notify_email' => '', 'smtp' => [],
         ];
         $c['smtp'] += ['host' => '', 'port' => 465, 'secure' => 'ssl', 'user' => '', 'pass' => '', 'from' => '', 'from_name' => content('site')['name']];
     }
@@ -378,9 +378,34 @@ function payment_grant(array $order): void
     }
     payment_log("заказ {$order['id']}: оплачен, доступ открыт клиенту $clientId" . ($new ? ' (новый)' : ''));
     // у клиента уже есть свой пароль — не меняем его, только напоминаем, как войти
-    if (access_mail($order, $new ? $password : null)) {
+    $mailed = access_mail($order, $new ? $password : null);
+    if ($mailed) {
         $db->prepare('UPDATE orders SET mailed = 1 WHERE id = ?')->execute([$order['id']]);
     }
+    sale_notify($order, $new, $mailed);
+}
+
+/** Письмо владельцу о продаже — на notify_email из payment-config.php (по умолчанию почта поддержки из подвала).
+ * Только текст и без ссылок (см. access_mail). Пароля покупателя в нём нет. Не ушло — только запись в payments.log. */
+function sale_notify(array $order, bool $new, bool $mailed): void
+{
+    $to = payment_config()['notify_email'] ?: content('footer')['email'];
+    if ($to === '') {
+        return;
+    }
+    $amount = number_format((int) $order['amount'], 0, '', ' ') . ' ₽';
+    $total = (int) payment_db()->query('SELECT COALESCE(SUM(amount), 0) FROM orders WHERE status = \'succeeded\'')->fetchColumn();
+    $count = (int) payment_db()->query('SELECT COUNT(*) FROM orders WHERE status = \'succeeded\'')->fetchColumn();
+    $body = "Новая оплата доступа к видеогиду.\n\n"
+        . "Заказ: №{$order['id']}\n"
+        . "Сумма: $amount" . (payment_test_mode() ? ' (тестовый магазин, деньги ненастоящие)' : '') . "\n"
+        . "Покупатель: {$order['email']}" . ($order['name'] !== '' ? " ({$order['name']})" : '') . "\n"
+        . 'Аккаунт: ' . ($new ? 'новый, логин и пароль отправлены покупателю' : 'уже был, пароль не менялся') . "\n"
+        . 'Письмо покупателю: ' . ($mailed ? 'ушло' : 'НЕ УШЛО — выдайте пароль в админке, вкладка «Покупатели»') . "\n"
+        . "Платёж в ЮKassa: {$order['payment_id']}\n\n"
+        . "Всего оплат: $count на " . number_format($total, 0, '', ' ') . " ₽.\n"
+        . 'Админка: ' . (parse_url(site()['domain'], PHP_URL_HOST) ?: 'bestoncolog.ru') . "/admin/pokupateli\n";
+    smtp_send($to, ($mailed ? '' : '[письмо покупателю не ушло] ') . "Оплата $amount — {$order['email']}", $body);
 }
 
 /** Обработчик /oplata/uvedomlenie/ — уведомления ЮKassa. 200 — обработано, 500 — пусть ЮKassa повторит. */
