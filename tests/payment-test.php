@@ -156,7 +156,25 @@ function mails(): array
     foreach (array_filter(explode("\n=====\n", (string) @file_get_contents("$dir/mail.log"))) as $m) {
         [$head, $body] = explode("\r\n\r\n", $m, 2);
         preg_match('/^To: <(.+)>/m', $head, $to);
-        $out[] = ['to' => $to[1], 'head' => $head, 'text' => base64_decode($body)];
+        $text = null;
+        $html = null;
+        if (preg_match('/boundary="([^"]+)"/', $head, $bm)) {
+            foreach (explode('--' . $bm[1], $body) as $part) {
+                if (!str_contains($part, "\r\n\r\n")) {
+                    continue;
+                }
+                [$ph, $pb] = explode("\r\n\r\n", $part, 2);
+                $decoded = base64_decode(preg_replace('/\s+/', '', $pb));
+                if (str_contains($ph, 'text/plain')) {
+                    $text = $decoded;
+                } elseif (str_contains($ph, 'text/html')) {
+                    $html = $decoded;
+                }
+            }
+        } else {
+            $text = base64_decode($body);
+        }
+        $out[] = ['to' => $to[1], 'head' => $head, 'text' => $text, 'html' => $html];
     }
     return $out;
 }
@@ -210,6 +228,11 @@ $m = mails();
 preg_match('/^Пароль: (\S+)$/mu', $m[0]['text'] ?? '', $pw);
 $mailPassword = $pw[1] ?? '';
 check(count($m) === 1 && $m[0]['to'] === 'anna@test.ru' && str_contains($m[0]['head'], 'Subject: =?UTF-8?B?'), 'письмо покупателю (UTF-8 тема)');
+check(str_contains($m[0]['head'], 'multipart/alternative'), 'письмо: текстовая и HTML-версия рядом');
+$html = $m[0]['html'] ?? '';
+check(str_contains($html, 'Доступ открыт') && str_contains($html, 'Данные для входа в кабинет') && str_contains($html, 'anna@test.ru')
+    && str_contains($html, 'Войти в кабинет') && str_contains($html, 'href="https://bestoncolog.ru/vhod/"'), 'HTML-письмо: бренд, карточка доступа, кнопка входа');
+check(str_contains($html, $mailPassword) && str_contains($html, 'background-color:#dcf1ee'), 'HTML-письмо: пароль в подсвеченной карточке');
 check(str_contains($m[0]['text'], 'Спасибо за покупку') && str_contains($m[0]['text'], "Логин: anna@test.ru\n") && str_contains($m[0]['text'], 'https://bestoncolog.ru/vhod/')
     && preg_match('/^[a-km-zA-HJ-NP-Z2-9]{10}$/D', $mailPassword) === 1 && link_from($m[0]['text']) === '', 'в письме «спасибо», адрес входа, логин и пароль из 10 знаков без похожих');
 check(password_verify($mailPassword, $q('SELECT password_hash FROM clients WHERE id = ?', [$anna['id']])[0]['password_hash']), 'пароль из письма совпадает с хэшем в базе');
@@ -284,6 +307,7 @@ check((int) $q('SELECT COUNT(*) n FROM clients')[0]['n'] === $clientsBefore + 1,
 $last = mails();
 $last = end($last);
 check($last['to'] === 'anna@test.ru' && !str_contains($last['text'], 'Пароль:') && str_contains($last['text'], 'своему паролю') && link_from($last['text']) !== '', 'письмо без нового пароля: «своим паролем» и ссылка, если забыли');
+check(str_contains($last['html'] ?? '', 'тот же, что у вас уже есть') && str_contains($last['html'] ?? '', 'Задать новый пароль') && str_contains($last['html'] ?? '', link_from($last['text'])), 'HTML-письмо с аккаунтом: пароль не менялся и ссылка на новый');
 check(!str_contains(http('GET', '/oplata/?zakaz=4', [], ['bo_order' => $r[3]['bo_order']])[2], '/parol/?t='), 'на странице возврата нет «Задать пароль» — пароль уже есть');
 
 echo "9. Закрытый доступ открывается\n";
