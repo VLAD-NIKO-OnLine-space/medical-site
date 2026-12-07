@@ -96,7 +96,7 @@ $notice = static function (string $text, bool $bad = false): string {
 </div>
 <?php else: ?>
 <h1 class="login__title" id="pay-title">Оплата <span class="text-accent">доступа</span></h1>
-<p class="login__lead"><?= e(typo($a['card_title'])) ?> — <strong><?= $amount ?></strong>. <?= e(typo('Оплата разовая, картой или через СБП на странице ЮKassa. На почту придут чек и ссылка для входа в кабинет.')) ?></p>
+<p class="login__lead"><?= e(typo($a['card_title'])) ?> — <strong><?= $amount ?></strong>. <?= e(typo('Оплата разовая, картой или через СБП на странице ЮKassa. На почту придут логин и пароль для входа в кабинет и кассовый чек.')) ?></p>
 <form class="login__form" method="post" action="/oplata/" data-pay-form>
 <?php if (payment_test_mode()): ?>
 <?= $notice('Тестовый магазин ЮKassa: деньги не списываются, платите тестовой картой. Эту форму видите только вы.') ?>
