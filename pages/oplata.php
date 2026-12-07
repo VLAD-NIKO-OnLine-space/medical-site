@@ -61,7 +61,7 @@ $notice = static function (string $text, bool $bad = false): string {
     return '<div class="login__notice' . ($bad ? ' login__notice--error' : '') . '" role="' . ($bad ? 'alert' : 'status') . '">' . icon('info', '', 20) . '<p>' . e(typo($text)) . '</p></div>';
 };
 ?>
-<section class="login" aria-labelledby="pay-title">
+<section class="login login--pay" aria-labelledby="pay-title">
 <div class="container login__grid">
 <div class="login__card">
 <?php if (isset($_GET['zakaz'])): ?>

@@ -82,7 +82,7 @@ if ($access) {
 <template data-video-preview-end-template>
 <div class="video-modal__preview-end">
 <p tabindex="-1">Откройте доступ, чтобы посмотреть главу целиком.</p>
-<a class="btn video-modal__preview-action" href="#kupit-dostup" data-video-close>Купить доступ<?= icon('arrow-right', '', 18) ?></a>
+<a class="btn video-modal__preview-action" href="#dostup" data-video-close>Купить доступ<?= icon('arrow-right', '', 18) ?></a>
 </div>
 </template>
 <?php endif; ?>

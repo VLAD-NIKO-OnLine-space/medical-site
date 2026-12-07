@@ -4839,7 +4839,13 @@ button.cabinet__cover:focus-visible {
 
 .login__check a {
   color: var(--accent-dark);
+  text-decoration: none;
   text-underline-offset: 3px;
+}
+
+.login__check a:hover,
+.login__check a:focus-visible {
+  text-decoration: underline;
 }
 
 .login__alt {
@@ -5260,6 +5266,77 @@ button.cabinet__cover:focus-visible {
     font-size: 16px;
   }
 
+  /* оплата на телефоне: форма вместе с кнопкой «Оплатить» — почти на один экран */
+  .login--pay {
+    padding: 8px 0 40px;
+  }
+
+  .login--pay .login__card {
+    padding: 22px 18px 20px;
+    border-radius: 24px;
+  }
+
+  .login--pay .login__title {
+    font-size: 30px;
+  }
+
+  .login--pay .login__lead {
+    margin-top: 10px;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+
+  .login--pay .login__form {
+    gap: 14px;
+    margin-top: 18px;
+  }
+
+  .login--pay .login__field {
+    gap: 6px;
+  }
+
+  .login--pay .login__label {
+    font-size: 15px;
+  }
+
+  .login--pay .login__input {
+    min-height: 48px;
+    padding-block: 10px;
+    border-radius: 14px;
+  }
+
+  .login--pay .login__hint {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .login--pay .login__check {
+    gap: 10px;
+    font-size: 15px;
+    line-height: 1.4;
+  }
+
+  .login--pay .login__check + .login__check {
+    margin-top: -4px;
+  }
+
+  .login--pay .login__notice {
+    padding: 12px 14px;
+  }
+
+  .login--pay .login__notice p {
+    font-size: 15px;
+  }
+
+  .login--pay .login__submit {
+    min-height: 52px;
+  }
+
+  .login--pay .login__alt {
+    margin-top: 16px;
+    font-size: 15px;
+  }
+
   .doc {
     padding-top: 32px;
   }
@@ -5346,7 +5423,7 @@ button.cabinet__cover:focus-visible {
   }
 
   main > section[id],
-  #kupit-dostup {
+  #dostup {
     scroll-margin-top: calc(var(--header-space) - 8px);
   }
 
