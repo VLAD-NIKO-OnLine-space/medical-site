@@ -180,7 +180,12 @@ function mails(): array
 }
 function link_from(string $text): string
 {
-    return preg_match('~https://bestoncolog\.ru(/parol/\?t=[0-9a-f]{64})~', $text, $m) ? $m[1] : '';
+    return preg_match('~(?<![/\w])bestoncolog\.ru(/parol/\?t=[0-9a-f]{64})~', $text, $m) ? $m[1] : '';
+}
+/** Ссылки на сайт в письме: Яндекс отклоняет такие письма как спам (554 5.7.1) — их быть не должно. */
+function site_links(string $s): bool
+{
+    return (bool) preg_match('~https?://(www\.)?bestoncolog\.ru|href="[^"]*bestoncolog\.ru~i', $s);
 }
 $db = new PDO("sqlite:$dir/data/site.sqlite", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 $q = fn(string $sql, array $args = []) => ($s = $db->prepare($sql)) && $s->execute($args) ? $s->fetchAll() : [];
@@ -231,9 +236,11 @@ check(count($m) === 1 && $m[0]['to'] === 'anna@test.ru' && str_contains($m[0]['h
 check(str_contains($m[0]['head'], 'multipart/alternative'), 'письмо: текстовая и HTML-версия рядом');
 $html = $m[0]['html'] ?? '';
 check(str_contains($html, 'Доступ открыт') && str_contains($html, 'Данные для входа в кабинет') && str_contains($html, 'anna@test.ru')
-    && str_contains($html, 'Войти в кабинет') && str_contains($html, 'href="https://bestoncolog.ru/vhod/"'), 'HTML-письмо: бренд, карточка доступа, кнопка входа');
+    && str_contains($html, 'bestoncolog.ru/vhod'), 'HTML-письмо: бренд, карточка доступа, адрес входа текстом');
+check(!site_links($html) && !site_links($m[0]['text']), 'в письме нет ни одной ссылки на сайт (иначе Яндекс отклоняет)');
 check(str_contains($html, $mailPassword) && str_contains($html, 'background-color:#dcf1ee'), 'HTML-письмо: пароль в подсвеченной карточке');
-check(str_contains($m[0]['text'], 'Спасибо за покупку') && str_contains($m[0]['text'], "Логин: anna@test.ru\n") && str_contains($m[0]['text'], 'https://bestoncolog.ru/vhod/')
+check(str_contains($html, 'Здравствуйте, Анна!') && str_contains($html, 'Спасибо за покупку') && !str_contains($html, '<?') && !str_contains($html, '{$'), 'HTML-письмо: приветствие по имени, «спасибо», без сырого кода');
+check(str_contains($m[0]['text'], 'Спасибо за покупку') && str_contains($m[0]['text'], "Логин: anna@test.ru\n") && str_contains($m[0]['text'], 'Адрес входа: bestoncolog.ru/vhod')
     && preg_match('/^[a-km-zA-HJ-NP-Z2-9]{10}$/D', $mailPassword) === 1 && link_from($m[0]['text']) === '', 'в письме «спасибо», адрес входа, логин и пароль из 10 знаков без похожих');
 check(password_verify($mailPassword, $q('SELECT password_hash FROM clients WHERE id = ?', [$anna['id']])[0]['password_hash']), 'пароль из письма совпадает с хэшем в базе');
 check(!str_contains((string) @file_get_contents("$dir/data/payments.log"), $mailPassword), 'пароля нет в payments.log');
@@ -269,7 +276,7 @@ $r = http('GET', '/oplata/?zakaz=1', [], ['bo_order' => $browserA]);
 check(str_contains($r[2], 'пароль для входа отправлены') && str_contains($r[2], 'href="/vhod/"') && !str_contains($r[2], '/parol/?t='), 'письмо ушло — «логин и пароль отправлены» и «Войти», без ссылки на пароль');
 $db->exec('UPDATE orders SET mailed = 0 WHERE id = 1');
 $r = http('GET', '/oplata/?zakaz=1', [], ['bo_order' => $browserA]);
-check(!str_contains($r[2], 'отправлены') && str_contains($r[2], 'Задать пароль') && preg_match('~href="(/parol/\?t=[0-9a-f]{64})"~', $r[2], $pm) === 1, 'письмо не ушло — письмо не обещаем, «Задать пароль» на месте');
+check(!str_contains($r[2], 'отправлены') && str_contains($r[2], "отправить не\u{A0}удалось") && str_contains($r[2], 'Задать пароль') && preg_match('~href="(/parol/\?t=[0-9a-f]{64})"~', $r[2], $pm) === 1, 'письмо не ушло — письмо не обещаем, «Задать пароль» на месте');
 $pageLink = $pm[1] ?? '';
 preg_match('~href="(/parol/\?t=[0-9a-f]{64})"~', http('GET', '/oplata/?zakaz=1', [], ['bo_order' => $browserA])[2], $pm);
 $link = $pm[1] ?? '';
@@ -306,8 +313,8 @@ check(http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => 'Anna-pas
 check((int) $q('SELECT COUNT(*) n FROM clients')[0]['n'] === $clientsBefore + 1, 'второго клиента нет');
 $last = mails();
 $last = end($last);
-check($last['to'] === 'anna@test.ru' && !str_contains($last['text'], 'Пароль:') && str_contains($last['text'], 'своему паролю') && link_from($last['text']) !== '', 'письмо без нового пароля: «своим паролем» и ссылка, если забыли');
-check(str_contains($last['html'] ?? '', 'тот же, что у вас уже есть') && str_contains($last['html'] ?? '', 'Задать новый пароль') && str_contains($last['html'] ?? '', link_from($last['text'])), 'HTML-письмо с аккаунтом: пароль не менялся и ссылка на новый');
+check($last['to'] === 'anna@test.ru' && !str_contains($last['text'], 'Пароль:') && str_contains($last['text'], 'своему паролю') && str_contains($last['text'], 'Забыли пароль?'), 'письмо без нового пароля: «своим паролем» и «Забыли пароль?»');
+check(str_contains($last['html'] ?? '', 'тот же, что у вас уже есть') && str_contains($last['html'] ?? '', 'Забыли пароль?') && !site_links($last['html'] ?? '') && !site_links($last['text']), 'HTML-письмо с аккаунтом: пароль не менялся, без ссылок на сайт');
 check(!str_contains(http('GET', '/oplata/?zakaz=4', [], ['bo_order' => $r[3]['bo_order']])[2], '/parol/?t='), 'на странице возврата нет «Задать пароль» — пароль уже есть');
 
 echo "9. Закрытый доступ открывается\n";
@@ -331,7 +338,7 @@ $a = http('POST', '/parol/', ['email' => 'gleb@test.ru']);
 $b2 = http('POST', '/parol/', ['email' => 'nobody@test.ru']);
 check(str_contains($a[2], 'Если эта почта есть') && str_contains($b2[2], 'Если эта почта есть'), 'ответ одинаковый для существующей и чужой почты');
 $m = mails();
-check(count($m) === $before + 1 && end($m)['to'] === 'gleb@test.ru' && link_from(end($m)['text']) !== '', 'письмо ушло только существующему клиенту');
+check(count($m) === $before + 1 && end($m)['to'] === 'gleb@test.ru' && link_from(end($m)['text']) !== '' && !site_links(end($m)['text']), 'письмо ушло только существующему клиенту, адрес без https://');
 parse_str(parse_url(link_from(end($m)['text']), PHP_URL_QUERY), $g);
 check(!$q('SELECT 1 FROM password_tokens WHERE token_hash = ?', [$g['t']]) && $q('SELECT 1 FROM password_tokens WHERE token_hash = ?', [hash('sha256', $g['t'])]), 'в базе только хэш токена');
 http('POST', '/parol/', ['email' => 'gleb@test.ru']);
@@ -358,6 +365,41 @@ $r = http('GET', '/oplata/', [], $tester);
 check($r[0] === 200 && str_contains($r[2], 'Тестовый магазин'), 'тестировщик: форма с пометкой «Тестовый магазин»');
 file_put_contents("$dir/payment-config.php", '<?php return ' . var_export(['secret_key' => 'test_secret', 'tester_key' => 'short'] + $config, true) . ';');
 check(location(http('GET', '/oplata/', [], ['bo_tester' => 'short'])) === '/#dostup', 'ключ тестировщика короче 16 символов не работает');
+
+echo "14. Админка: покупатели, новый пароль, доступ\n";
+$db->prepare('INSERT OR REPLACE INTO admins (login, password_hash) VALUES (?, ?)')->execute(['test-admin', password_hash('Admin-pass-1', PASSWORD_DEFAULT)]);
+$r = http('GET', '/admin/pokupateli/');
+$adm = ['admin_sid' => $r[3]['admin_sid'] ?? ''];
+$csrfOf = fn(string $html) => preg_match('/name="csrf" value="([0-9a-f]{64})"/', $html, $cm) ? $cm[1] : '';
+$r = http('POST', '/admin/pokupateli/', ['csrf' => $csrfOf($r[2]), 'action' => 'login', 'login' => 'test-admin', 'password' => 'Admin-pass-1'], $adm);
+$adm = ['admin_sid' => $r[3]['admin_sid'] ?? $adm['admin_sid']];
+$page = http('GET', '/admin/pokupateli/', [], $adm)[2];
+$csrf = $csrfOf($page);
+check(str_contains($page, 'Покупатели') && str_contains($page, 'anna@test.ru') && str_contains($page, 'Оплачено: 10') && str_contains($page, 'gleb'), 'список: покупатели с логином и суммой оплат');
+check(!str_contains(http('GET', '/admin/pokupateli/')[2], 'anna@test.ru'), 'без входа в админку списка не видно');
+$before = count(mails());
+$r = http('POST', '/admin/pokupateli/', ['csrf' => $csrf, 'action' => 'client_password', 'id' => $anna['id'], 'password' => ''], $adm);
+$page = http('GET', '/admin/pokupateli/', [], $adm)[2];
+preg_match('/Новый пароль для anna@test\.ru: (\S+) — письмо отправлено/u', $page, $np);
+$newPass = $np[1] ?? '';
+$m = mails();
+check(preg_match('/^[a-km-zA-HJ-NP-Z2-9]{10}$/D', $newPass) === 1 && count($m) === $before + 1 && end($m)['to'] === 'anna@test.ru', 'новый пароль показан админу один раз и ушёл письмом');
+check(!site_links(end($m)['html'] ?? '') && str_contains(end($m)['text'], "Пароль: $newPass") && str_contains(end($m)['html'] ?? '', 'Новый пароль') && str_contains(end($m)['html'] ?? '', 'Здравствуйте, Анна') && !str_contains(end($m)['html'] ?? '', 'Кассовый чек'), 'письмо «новый пароль»: логин, пароль, без чека');
+check(!str_contains(http('GET', '/admin/pokupateli/', [], $adm)[2], $newPass), 'после обновления страницы пароль больше не показан');
+check(http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => 'Anna-pass-1'])[0] === 200 && http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => $newPass])[0] === 303, 'старый пароль не подходит, новый — да');
+check(!str_contains(http('GET', '/kabinet/', [], ['bo_auth' => $annaAuth2])[2], 'Доступ открыт'), 'старые входы сброшены');
+http('POST', '/admin/pokupateli/', ['csrf' => $csrf, 'action' => 'client_password', 'id' => $anna['id'], 'password' => 'Anna-own-777'], $adm);
+check(http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => 'Anna-own-777'])[0] === 303, 'свой пароль из админки работает');
+http('POST', '/admin/pokupateli/', ['csrf' => $csrf, 'action' => 'client_password', 'id' => $anna['id'], 'password' => 'short'], $adm);
+check(str_contains(http('GET', '/admin/pokupateli/', [], $adm)[2], 'от 8 символов') && http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => 'Anna-own-777'])[0] === 303, 'короткий свой пароль — отказ, прежний работает');
+$n = count(mails());
+check(http('POST', '/admin/pokupateli/', ['csrf' => 'bad', 'action' => 'client_password', 'id' => $anna['id']], $adm)[0] === 400 && count(mails()) === $n, 'без верного csrf пароль не меняется');
+$r = http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => 'Anna-own-777']);
+http('POST', '/admin/pokupateli/', ['csrf' => $csrf, 'action' => 'client_access', 'id' => $anna['id'], 'access' => 'close'], $adm);
+check(!client_has_access($q('SELECT * FROM clients WHERE id = ?', [$anna['id']])[0]) && !str_contains(http('GET', '/kabinet/', [], ['bo_auth' => $r[3]['bo_auth']])[2], 'Доступ открыт'), 'закрыть доступ: доступа нет, вход сброшен');
+http('POST', '/admin/pokupateli/', ['csrf' => $csrf, 'action' => 'client_access', 'id' => $anna['id'], 'access' => 'open'], $adm);
+$r = http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => 'Anna-own-777']);
+check(str_contains(http('GET', '/kabinet/', [], ['bo_auth' => $r[3]['bo_auth']])[2], 'Доступ открыт'), 'открыть доступ: снова бессрочный');
 
 check(!preg_match('/(Fatal|Warning|Deprecated)/', (string) file_get_contents("$dir/site.log")), 'в логе сайта нет ошибок PHP');
 echo $failed ? "\nПРОВАЛЕНО: $failed\nЛоги: $dir\n" : "\nВсё прошло. Временная папка: $dir\n";

@@ -9,6 +9,7 @@ const ADMIN_SECTIONS = [
     '/admin/otzyvy/' => ['reviews', 'Отзывы'],
     '/admin/stranicy/' => ['pages', 'Страницы'],
     '/admin/chaty/' => ['chats', 'Чаты'],
+    '/admin/pokupateli/' => ['clients', 'Покупатели'],
 ];
 const LOGIN_LIMIT = 5;
 const LOGIN_WINDOW = 900;
@@ -253,6 +254,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['story'] = $story;
         }
         admin_redirect(ADMIN_URL . 'chaty/#story');
+    } elseif ($action === 'client_password' && isset($_SESSION['admin'])) {
+        $client = client_by_id((int) ($_POST['id'] ?? 0));
+        $custom = trim((string) ($_POST['password'] ?? ''));
+        if (!$client) {
+            $_SESSION['flash_error'] = 'Покупатель не найден.';
+        } elseif ($custom !== '' && (strlen($custom) < 8 || strlen($custom) > 200)) {
+            $_SESSION['flash_error'] = 'Свой пароль — от 8 символов. Или оставьте поле пустым, и пароль придумается сам.';
+        } else {
+            $password = client_new_password((int) $client['id'], $custom !== '' ? $custom : null);
+            $email = $client['email'] !== '' ? $client['email'] : (filter_var($client['login'], FILTER_VALIDATE_EMAIL) ? $client['login'] : '');
+            $sent = $email !== '' && access_mail(['email' => $email, 'name' => $client['name'] === 'Участник' ? '' : $client['name']], $password, true);
+            // пароль показываем один раз — чтобы продиктовать покупателю, если письмо не дошло
+            $_SESSION['flash'] = "Новый пароль для {$client['login']}: $password — "
+                . ($sent ? "письмо отправлено на $email." : 'письмо не ушло, передайте пароль покупателю сами.');
+        }
+        admin_redirect(ADMIN_URL . 'pokupateli/');
+    } elseif ($action === 'client_access' && isset($_SESSION['admin'])) {
+        $client = client_by_id((int) ($_POST['id'] ?? 0));
+        $open = ($_POST['access'] ?? '') === 'open';
+        if ($client) {
+            client_set_access((int) $client['id'], $open);
+            $_SESSION['flash'] = ($open ? 'Доступ открыт: ' : 'Доступ закрыт: ') . $client['login'];
+        }
+        admin_redirect(ADMIN_URL . 'pokupateli/');
     } elseif ($action === 'review' && isset($_SESSION['admin'])) {
         [$do, $id] = explode(':', (string) ($_POST['review'] ?? '')) + ['', 0];
         $id = (int) $id;

@@ -1,4 +1,5 @@
-const form = document.querySelector("[data-editor]");
+// во вкладке «Покупатели» формы редактора нет — пустая заглушка, чтобы остальное работало
+const form = document.querySelector("[data-editor]") ?? document.createElement("form");
 const dirtyNote = document.querySelector("[data-dirty-note]");
 // «Сохранить» в шапке: неактивна, пока ничего не изменено
 const saveBtn = document.querySelector("[data-save]");
@@ -102,6 +103,18 @@ window.addEventListener("beforeunload", (e) => {
 window.addEventListener("pageshow", () => {
   saveLabel.textContent = "Сохранить";
   saveBtn.disabled = !dirty && dirtyNote.hidden;
+});
+
+// «Покупатели»: поиск по имени и почте прямо на странице
+const buyersSearch = document.querySelector("[data-buyers-search]");
+buyersSearch?.addEventListener("input", () => {
+  const q = buyersSearch.value.trim().toLowerCase();
+  let shown = 0;
+  document.querySelectorAll("[data-buyer]").forEach((b) => {
+    b.hidden = q !== "" && !b.dataset.buyer.toLowerCase().includes(q);
+    shown += b.hidden ? 0 : 1;
+  });
+  document.querySelector("[data-buyers-empty]").hidden = shown > 0;
 });
 
 // модерация отзывов: удаление — только после подтверждения

@@ -110,6 +110,49 @@ function same_origin(): bool
     return $origin === '' || parse_url($origin, PHP_URL_HOST) === parse_url('//' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST);
 }
 
+/** Покупатели для админки: клиент + оплаченные заказы (сколько, на какую сумму, когда первый). Новые сверху. */
+function client_list(): array
+{
+    payment_db(); // таблица orders
+    return client_db()->query('SELECT c.id, c.login, c.email, c.name, c.access_until, c.created_at,
+        COUNT(o.id) AS paid_count, COALESCE(SUM(o.amount), 0) AS paid_sum, MIN(o.paid_at) AS paid_at
+        FROM clients c LEFT JOIN orders o ON o.client_id = c.id AND o.status = \'succeeded\'
+        GROUP BY c.id ORDER BY c.id DESC')->fetchAll();
+}
+
+function client_by_id(int $id): ?array
+{
+    $q = client_db()->prepare('SELECT * FROM clients WHERE id = ?');
+    $q->execute([$id]);
+    return $q->fetch() ?: null;
+}
+
+/** Новый пароль из админки (свой или случайный): старый пароль, входы и ссылки «задать пароль» перестают работать. */
+function client_new_password(int $id, ?string $password = null): string
+{
+    $password ??= readable_password();
+    $db = payment_db();
+    $db->beginTransaction();
+    $db->prepare('UPDATE clients SET password_hash = ? WHERE id = ?')->execute([password_hash($password, PASSWORD_DEFAULT), $id]);
+    $db->prepare('DELETE FROM client_tokens WHERE client_id = ?')->execute([$id]);
+    $db->prepare('DELETE FROM client_playbacks WHERE client_id = ?')->execute([$id]);
+    $db->prepare('DELETE FROM password_tokens WHERE client_id = ?')->execute([$id]);
+    $db->prepare('UPDATE orders SET new_client = 0 WHERE client_id = ?')->execute([$id]);
+    $db->commit();
+    return $password;
+}
+
+/** Открыть (бессрочно) или закрыть доступ — например, после возврата денег. Закрытие выкидывает клиента со всех устройств. */
+function client_set_access(int $id, bool $open): void
+{
+    $db = client_db();
+    $db->prepare('UPDATE clients SET access_until = ? WHERE id = ?')->execute([$open ? 0 : time() - 1, $id]);
+    if (!$open) {
+        $db->prepare('DELETE FROM client_tokens WHERE client_id = ?')->execute([$id]);
+        $db->prepare('DELETE FROM client_playbacks WHERE client_id = ?')->execute([$id]);
+    }
+}
+
 /** Создать клиента или сменить ему пароль (для client-user.php и будущей оплаты). Доступ бессрочный; $closed — закрыть доступ. */
 function client_upsert(string $login, string $password, string $name, string $email = '', bool $closed = false): void
 {

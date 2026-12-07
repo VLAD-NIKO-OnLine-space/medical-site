@@ -74,6 +74,7 @@ $notice = static function (string $text, bool $bad = false): string {
 <?= $notice('Спасибо за покупку! Доступ открыт. ' . match (true) {
     $order['mailed'] && $order['new_client'] => "Логин и пароль для входа отправлены на {$order['email']} — если письма нет, проверьте папку «Спам». Кассовый чек пришлёт ЮKassa.",
     (bool) $order['mailed'] => "Письмо отправлено на {$order['email']}, кассовый чек пришлёт ЮKassa.",
+    $passwordLink !== null => "Письмо с паролем на {$order['email']} отправить не удалось — задайте пароль прямо здесь, логином будет ваша почта. Кассовый чек пришлёт ЮKassa.",
     default => "Кассовый чек ЮKassa пришлёт на {$order['email']}.",
 }) ?>
 <?php if ($passwordLink): ?>

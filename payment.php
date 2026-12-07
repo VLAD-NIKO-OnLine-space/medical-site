@@ -229,48 +229,81 @@ function email_brand(): string
     return e($s['name']);
 }
 
-/** HTML-письмо покупателю: бренд, карточка доступа с логином и паролем, кнопка входа. */
-function payment_email_html(array $order, ?string $password, ?string $resetLink): string
+/** Адрес входа для писем — текстом, без https://: ссылки на bestoncolog.ru Яндекс отклоняет как спам (554 5.7.1). */
+function mail_login_address(): string
 {
-    $site = site()['domain'];
-    $vhod = $site . '/vhod/';
+    return (parse_url(site()['domain'], PHP_URL_HOST) ?: 'bestoncolog.ru') . '/vhod';
+}
+
+/** Письмо с доступом: после оплаты ($password — новому клиенту, null — у клиента свой пароль) или ($reissue) с новым паролем из админки.
+ * Ни одной ссылки на сайт — ни в тексте, ни в HTML: с ними Яндекс не принимает письмо. false — не ушло. */
+function access_mail(array $order, ?string $password, bool $reissue = false): bool
+{
     $name = content('site')['name'];
     $support = content('footer')['email'];
+    $address = mail_login_address();
+    $body = 'Здравствуйте' . ($order['name'] !== '' ? ", {$order['name']}" : '') . "!\n\n"
+        . ($reissue
+            ? "Мы выдали вам новый пароль для входа в видеогид «{$name}». Прежний пароль больше не действует.\n\n"
+            : "Спасибо за покупку! Доступ к видеогиду «{$name}» открыт и действует бессрочно.\n\n")
+        . ($password !== null
+            ? "Данные для входа в личный кабинет:\n\nАдрес входа: $address\nЛогин: {$order['email']}\nПароль: $password\n\n"
+                . 'Сохраните это письмо. Сменить пароль можно на странице входа — «Забыли пароль?».'
+            : "Входите в личный кабинет на странице $address — по почте {$order['email']} и своему паролю.\n\n"
+                . 'Если не помните пароль, нажмите «Забыли пароль?» на странице входа.')
+        . ($reissue ? '' : "\n\nКассовый чек придёт отдельным письмом от ЮKassa.")
+        . ($support !== '' ? "\nЕсли что-то не получается, напишите нам: $support" : '') . "\n";
+    $subject = $reissue ? "Новый пароль для видеогида «{$name}»" : "Доступ к видеогиду «{$name}» открыт";
+    return smtp_send($order['email'], $subject, $body, payment_email_html($order, $password, $reissue));
+}
+
+/** HTML-письмо покупателю: бренд, карточка доступа с адресом входа, логином и паролем. Без ссылок на сайт — см. access_mail(). */
+function payment_email_html(array $order, ?string $password, bool $reissue = false): string
+{
+    $name = content('site')['name'];
+    $support = content('footer')['email'];
+    $address = e(mail_login_address());
     $row = static fn(string $label, string $value): string => '<tr><td style="padding:7px 0;width:96px;font-size:13px;color:#3d4f50;vertical-align:top;">'
         . $label . '</td><td style="padding:7px 0;font-size:15px;line-height:1.4;">' . $value . '</td></tr>';
-    $rows = $row('Адрес', '<a href="' . e($vhod) . '" style="color:#127f80;text-decoration:none;">bestoncolog.ru/vhod</a>');
+    $rows = $row('Адрес входа', '<strong style="color:#127f80;">' . $address . '</strong>');
     $rows .= $row('Логин', '<strong>' . e($order['email']) . '</strong>');
     $rows .= $row('Пароль', $password !== null
         ? '<span style="display:inline-block;background-color:#dcf1ee;border-radius:8px;padding:4px 10px;font-family:\'Courier New\',Consolas,monospace;font-size:15px;font-weight:700;color:#073a3b;">' . e($password) . '</span>'
         : 'тот же, что у вас уже есть');
-    $reset = $resetLink !== null
-        ? '<p style="margin:0 0 10px;"><a href="' . e($resetLink) . '" style="color:#127f80;font-weight:600;text-decoration:none;">Задать новый пароль</a> — ссылка действует 7 дней и срабатывает один раз.</p>'
-        : '<p style="margin:0 0 10px;">Сменить пароль можно на странице входа — ссылка «Забыли пароль?».</p>';
+    $howto = $password !== null
+        ? "Откройте в браузере <strong>{$address}</strong>, введите логин и пароль из этого письма."
+        : "Откройте в браузере <strong>{$address}</strong> и войдите со своим паролем. Не помните его — нажмите там «Забыли пароль?».";
     $greeting = 'Здравствуйте' . ($order['name'] !== '' ? ', ' . e($order['name']) : '') . '!';
     $brand = email_brand();
     $nameEsc = e($name);
-    $vhodEsc = e($vhod);
-    $homeEsc = e($site . '/');
     $supportLine = $support !== '' ? ': <a href="mailto:' . e($support) . '" style="color:#127f80;">' . e($support) . '</a>' : '.';
+    $preheader = $reissue ? 'Новый пароль для входа в кабинет — внутри письма.' : 'Доступ к видеогиду открыт — логин и пароль внутри письма.';
+    $chip = $reissue ? 'Новый пароль' : 'Доступ открыт';
+    $lead = $reissue
+        ? "Мы выдали вам новый пароль для входа в видеогид «{$nameEsc}». Прежний пароль больше не действует."
+        : "Спасибо за покупку! Доступ к видеогиду «{$nameEsc}» открыт и действует бессрочно.";
+    $keep = $password !== null ? '<p style="margin:0 0 10px;">Сохраните это письмо — данные понадобятся при каждом входе. Сменить пароль можно на странице входа — «Забыли пароль?».</p>' : '';
+    $receipt = $reissue ? '' : '<p style="margin:0;">Кассовый чек придёт отдельным письмом от ЮKassa.</p>';
     return <<<HTML
 <!DOCTYPE html>
 <html lang="ru">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
 <body style="margin:0;padding:0;background-color:#f1f9f9;">
-<div style="display:none;max-height:0;overflow:hidden;">Доступ к видеогиду открыт — логин и пароль внутри письма.</div>
+<div style="display:none;max-height:0;overflow:hidden;">{$preheader}</div>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#f1f9f9;">
 <tr><td align="center" style="padding:32px 12px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" style="width:600px;max-width:600px;background-color:#ffffff;border:1px solid #dcf1ee;border-radius:20px;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;color:#122021;">
+<!--[if mso]><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600"><tr><td><![endif]-->
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;max-width:600px;background-color:#ffffff;border:1px solid #dcf1ee;border-radius:20px;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;color:#122021;">
 <tr><td style="padding:32px 32px 6px;">
 <div style="font-size:23px;font-weight:700;letter-spacing:-0.2px;color:#122021;">{$brand}</div>
 <div style="margin-top:8px;font-size:12px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#127f80;">Видеогид онколога-маммолога</div>
 </td></tr>
 <tr><td style="padding:18px 32px 0;">
-<span style="display:inline-block;padding:7px 14px;border-radius:999px;background-color:#dcf1ee;color:#073a3b;font-size:13px;font-weight:700;">Доступ открыт</span>
+<span style="display:inline-block;padding:7px 14px;border-radius:999px;background-color:#dcf1ee;color:#073a3b;font-size:13px;font-weight:700;">{$chip}</span>
 </td></tr>
 <tr><td style="padding:18px 32px 0;font-size:16px;line-height:1.6;">
-<p style="margin:0 0 14px;"><?= $greeting ?></p>
-<p style="margin:0 0 14px;">Спасибо за покупку! Доступ к видеогиду «{$nameEsc}» открыт и действует бессрочно.</p>
+<p style="margin:0 0 14px;">{$greeting}</p>
+<p style="margin:0 0 14px;">{$lead}</p>
 </td></tr>
 <tr><td style="padding:8px 32px 0;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#f7fcfc;border:1px solid #dcf1ee;border-radius:14px;">
@@ -281,21 +314,20 @@ function payment_email_html(array $order, ?string $password, ?string $resetLink)
 </table>
 </td></tr></table>
 </td></tr>
-<tr><td style="padding:22px 32px 0;">
-<a href="{$vhodEsc}" style="display:inline-block;background-color:#2cb3b0;color:#073a3b;font-size:15px;font-weight:700;padding:14px 22px;border-radius:12px;text-decoration:none;">Войти в кабинет →</a>
+<tr><td style="padding:18px 32px 0;font-size:15px;line-height:1.6;">
+<p style="margin:0;">{$howto}</p>
 </td></tr>
-<tr><td style="padding:18px 32px 0;font-size:14px;line-height:1.6;color:#3d4f50;">
-<p style="margin:0 0 10px;">Сохраните это письмо — данные понадобятся при каждом входе.</p>
-{$reset}
-<p style="margin:0;">Кассовый чек придёт отдельным письмом от ЮKassa.</p>
+<tr><td style="padding:14px 32px 0;font-size:14px;line-height:1.6;color:#3d4f50;">
+{$keep}
+{$receipt}
 </td></tr>
 <tr><td style="padding:26px 32px 32px;">
 <div style="border-top:1px solid #dcf1ee;padding-top:18px;font-size:13px;line-height:1.6;color:#3d4f50;">
-Если что-то не получается — напишите нам{$supportLine}<br>
-<a href="{$homeEsc}" style="color:#127f80;font-weight:600;text-decoration:none;">bestoncolog.ru</a>
+Если что-то не получается — напишите нам{$supportLine}
 </div>
 </td></tr>
 </table>
+<!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table>
 </body>
 </html>
@@ -338,21 +370,8 @@ function payment_grant(array $order): void
         throw $error;
     }
     payment_log("заказ {$order['id']}: оплачен, доступ открыт клиенту $clientId" . ($new ? ' (новый)' : ''));
-    $site = site()['domain'];
-    $name = content('site')['name'];
-    $support = content('footer')['email'];
-    // у клиента уже есть свой пароль — не меняем его, только напоминаем и даём ссылку на новый
-    $resetLink = $new ? null : $site . '/parol/?t=' . password_token($clientId);
-    $body = 'Здравствуйте' . ($order['name'] !== '' ? ", {$order['name']}" : '') . "!\n\n"
-        . "Спасибо за покупку! Доступ к видеогиду «{$name}» открыт и действует бессрочно.\n\n"
-        . ($new
-            ? "Данные для входа в личный кабинет:\n\nАдрес: $site/vhod/\nЛогин: {$order['email']}\nПароль: $password\n\n"
-                . 'Сохраните это письмо. Сменить пароль можно на странице входа — ссылка «Забыли пароль?».'
-            : "Входите в личный кабинет по почте {$order['email']} и своему паролю: $site/vhod/\n\n"
-                . "Если не помните пароль, задайте новый по ссылке (действует 7 дней, срабатывает один раз):\n$resetLink")
-        . "\n\nКассовый чек придёт отдельным письмом от ЮKassa."
-        . ($support !== '' ? "\nЕсли что-то не получается, напишите нам: $support" : '') . "\n";
-    if (smtp_send($order['email'], "Доступ к видеогиду «{$name}» открыт", $body, payment_email_html($order, $new ? $password : null, $resetLink))) {
+    // у клиента уже есть свой пароль — не меняем его, только напоминаем, как войти
+    if (access_mail($order, $new ? $password : null)) {
         $db->prepare('UPDATE orders SET mailed = 1 WHERE id = ?')->execute([$order['id']]);
     }
 }
@@ -473,8 +492,9 @@ function password_forgot(string $email, string $ip): void
     }
     $name = content('site')['name'];
     $support = content('footer')['email'];
-    smtp_send($client['email'], "Новый пароль для «{$name}»", "Здравствуйте!\n\nЧтобы задать новый пароль для входа на сайт «{$name}», перейдите по ссылке (она действует 7 дней и срабатывает один раз):\n"
-        . site()['domain'] . '/parol/?t=' . password_token((int) $client['id'])
+    // адрес без https:// — со ссылкой на сайт Яндекс не принимает письмо (см. access_mail); почтовики сами делают его кликабельным
+    smtp_send($client['email'], "Новый пароль для «{$name}»", "Здравствуйте!\n\nЧтобы задать новый пароль для входа на сайт «{$name}», откройте в браузере адрес (он действует 7 дней и срабатывает один раз):\n"
+        . (parse_url(site()['domain'], PHP_URL_HOST) ?: 'bestoncolog.ru') . '/parol/?t=' . password_token((int) $client['id'])
         . "\n\nЕсли вы не запрашивали новый пароль, просто удалите это письмо — старый пароль продолжит работать."
         . ($support !== '' ? "\nВопросы: $support" : '') . "\n");
 }
@@ -545,7 +565,8 @@ function smtp_send(string $to, string $subject, string $text, ?string $html = nu
                 . "--$boundary\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
                 . rtrim(chunk_split(base64_encode($html), 76, "\r\n")) . "\r\n--$boundary--";
         $say('From: ' . $b($c['from_name']) . " <$from>\r\nTo: <$to>\r\nSubject: " . $b($subject) . "\r\nDate: " . date('r')
-            . "\r\nMessage-ID: <" . bin2hex(random_bytes(12)) . '@' . (parse_url(site()['domain'], PHP_URL_HOST) ?: 'localhost') . ">\r\nMIME-Version: 1.0\r\n"
+            // Message-ID — от домена отправителя: чужой домен рядом с From антиспам считает признаком подделки
+            . "\r\nMessage-ID: <" . bin2hex(random_bytes(12)) . '@' . (substr(strrchr($from, '@'), 1) ?: 'localhost') . ">\r\nMIME-Version: 1.0\r\n"
             . $payload . "\r\n.", 250);
         fwrite($s, "QUIT\r\n");
         return true;

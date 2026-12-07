@@ -19,7 +19,7 @@
 <?php /* кнопка снаружи формы редактора — привязана к ней атрибутом form; неактивна, пока ничего не изменено
    (после ошибки сохранения изменения на странице не сохранены — тогда активна сразу) */ ?>
 <span class="topbar__status" data-dirty-note<?= $errors ? '' : ' hidden' ?>>Есть несохранённые изменения</span>
-<button class="admin-btn topbar__save" type="submit" form="editor-form" data-save<?= $errors ? '' : ' disabled' ?><?= $group === 'chats' ? ' hidden' : '' ?>><?= icon('save', '', 18) ?><span>Сохранить</span></button>
+<button class="admin-btn topbar__save" type="submit" form="editor-form" data-save<?= $errors ? '' : ' disabled' ?><?= in_array($group, ['chats', 'clients'], true) ? ' hidden' : '' ?>><?= icon('save', '', 18) ?><span>Сохранить</span></button>
 <a class="topbar__link" href="/" target="_blank" rel="noopener" aria-label="Открыть сайт"><?= icon('external-link', '', 18) ?><span>Открыть сайт</span></a>
 <form method="post" action="<?= ADMIN_URL ?>">
 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -42,7 +42,8 @@ if ($group === 'reviews') {
 <?php if ($group === 'chats'): ?>
 <a href="#story">Добавить опыт</a>
 <a href="#chats">Сообщения</a>
-<a href="#clients">Клиенты</a>
+<?php elseif ($group === 'clients'): ?>
+<a href="#clients">Покупатели</a>
 <a href="#orders">Заказы</a>
 <?php elseif ($group === 'reviews'): ?>
 <?php foreach ($panes as $id => $title): ?>
@@ -54,6 +55,9 @@ if ($group === 'reviews') {
 <?php endforeach; ?>
 <?php endif; ?>
 </nav>
+<?php if ($group === 'clients'): ?>
+<?php require __DIR__ . '/clients.php'; ?>
+<?php else: ?>
 <form class="editor" id="editor-form" method="post" action="<?= e($url) ?>" enctype="multipart/form-data" data-editor novalidate>
 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
 <input type="hidden" name="action" value="save">
@@ -73,7 +77,6 @@ if ($group === 'reviews') {
 <?php
 $messages = chat_recent();
 $chapters = content('program')['chapters'];
-$clients = client_db()->query('SELECT id, login, name, email, access_until, created_at FROM clients ORDER BY id DESC')->fetchAll();
 ?>
 <section class="panel" id="story">
 <h2 class="panel__title">Добавить опыт</h2>
@@ -127,25 +130,6 @@ $clients = client_db()->query('SELECT id, login, name, email, access_until, crea
 </div>
 <?php endif; ?>
 </section>
-<section class="panel" id="clients">
-<h2 class="panel__title">Клиенты <span class="badge badge--muted"><?= count($clients) ?></span></h2>
-<p class="field__hint">Покупатели появляются здесь сами после оплаты (логин — почта). Вручную — командой на сервере: <code>php client-user.php логин пароль "Имя" почта</code>, доступ бессрочный; закрыть доступ (например, после возврата денег) — то же с <code>--close</code>.</p>
-<div class="clients">
-<?php foreach ($clients as $cl): ?>
-<p class="clients__row"><strong><?= e($cl['name']) ?></strong> · <?= e($cl['login']) ?><?= $cl['email'] !== '' ? ' · ' . e($cl['email']) : '' ?> · <?= client_has_access($cl) ? 'доступ бессрочный' : '<span class="clients__off">доступ закрыт</span>' ?> · Код видео <code><?= e(client_watermark_code((int) $cl['id'])) ?></code></p>
-<?php endforeach; ?>
-</div>
-</section>
-<?php $orders = payment_db()->query('SELECT id, created_at, email, amount, status, payment_id, mailed FROM orders ORDER BY id DESC LIMIT 300')->fetchAll(); ?>
-<section class="panel" id="orders">
-<h2 class="panel__title">Заказы <span class="badge badge--muted"><?= count($orders) ?></span></h2>
-<p class="field__hint">Последние 300 заказов. succeeded — оплачен, доступ открыт; pending — ждёт оплаты; canceled — не оплачен; error — платёж не создан. Подробности — <code>data/payments.log</code>. Возвраты делаются в кабинете ЮKassa, доступ после возврата закрывается командой <code>client-user.php … --close</code>.</p>
-<div class="clients">
-<?php foreach ($orders as $o): ?>
-<p class="clients__row">№<?= (int) $o['id'] ?> · <?= date('d.m.Y H:i', (int) $o['created_at']) ?> · <?= e($o['email']) ?> · <?= (int) $o['amount'] ?> ₽ · <?= $o['status'] === 'succeeded' ? 'оплачен' . ($o['mailed'] ? '' : ', <span class="clients__off">письмо не ушло</span>') : '<span class="clients__off">' . e($o['status']) . '</span>' ?> · <code><?= e((string) $o['payment_id']) ?></code></p>
-<?php endforeach; ?>
-</div>
-</section>
 <?php endif; ?>
 <?php if ($group === 'reviews'): ?>
 <section class="panel" id="moderation" data-pane="moderation"<?= $pane === 'moderation' ? '' : ' hidden' ?>>
@@ -188,6 +172,7 @@ $clients = client_db()->query('SELECT id, login, name, email, access_until, crea
 </section>
 <?php endforeach; ?>
 </form>
+<?php endif; ?>
 </div>
 <form id="chat-add" method="post" action="<?= ADMIN_URL ?>chaty/" hidden>
 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
