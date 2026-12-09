@@ -32,6 +32,8 @@ $account = $me ? ($me['email'] !== '' ? $me['email'] : $me['login']) : '';
 <a href="<?= e($h['button_href']) ?>" class="btn header__menu-cta"><?= icon('door-closed', 'door-open') ?><?= e($h['button_text']) ?></a>
 <?php endif; ?>
 </nav>
+<?php /* установка сайта как приложения: видна, только когда браузер готов показать окно установки (header.js) */ ?>
+<button class="header__install" type="button" hidden aria-label="Установить приложение" title="Установить приложение" data-pwa-install><?= icon('arrow-down-to-line', '', 22) ?></button>
 <?php if ($me): ?>
 <div class="account header__cta" data-account>
 <button class="account__btn" type="button" aria-expanded="false" aria-controls="account-menu" title="<?= e($account) ?>" data-account-toggle>

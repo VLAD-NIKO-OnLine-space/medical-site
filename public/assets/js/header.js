@@ -87,3 +87,26 @@ if (account) {
     }
   });
 }
+
+// установка сайта как приложения: кнопка в шапке появляется, только когда браузер прислал beforeinstallprompt
+// (Chrome, Edge, Яндекс, Samsung — не раньше 30 секунд на сайте и одного касания); уже установлено — кнопки нет
+const install = header.querySelector("[data-pwa-install]");
+const standalone = () => navigator.standalone === true
+  || window.matchMedia("(display-mode: standalone), (display-mode: minimal-ui), (display-mode: fullscreen)").matches;
+let installEvent = null;
+const setInstall = (event) => {
+  installEvent = event;
+  install.hidden = !event;
+};
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  if (!standalone()) setInstall(e);
+});
+window.addEventListener("appinstalled", () => setInstall(null));
+install.addEventListener("click", async () => {
+  if (!installEvent) return;
+  const request = installEvent;
+  setInstall(null);
+  await request.prompt().catch(() => {});
+  // отказались — браузер пришлёт beforeinstallprompt снова, и кнопка вернётся
+});

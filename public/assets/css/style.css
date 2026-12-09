@@ -526,6 +526,51 @@ morph-icon {
   background: rgba(255, 255, 255, 0.95);
 }
 
+/* установка приложения: только на телефоне и планшете и только когда браузер готов (header.js снимает hidden) */
+.header__install {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--accent-dark);
+  background: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.header__install:hover {
+  background: rgba(44, 179, 176, 0.12);
+}
+
+.header__install:focus-visible {
+  outline: 3px solid var(--accent-dark);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1024px) {
+  .header__install:not([hidden]) {
+    display: flex;
+    margin-left: auto;
+  }
+
+  /* кнопка установки забирает свободное место слева — соседи справа прижимаются к ней */
+  .header__install:not([hidden]) ~ .header__cta,
+  .js .header__install:not([hidden]) ~ .header__burger {
+    margin-left: 0;
+  }
+}
+
+@media (display-mode: standalone), (display-mode: minimal-ui), (display-mode: fullscreen) {
+  .header__install {
+    display: none !important;
+  }
+}
+
 .header__burger:focus-visible {
   outline: 3px solid var(--accent-dark);
   outline-offset: 2px;
