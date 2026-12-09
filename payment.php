@@ -545,6 +545,9 @@ function smtp_send(string $to, string $subject, string $text, ?string $html = nu
         return false;
     }
     $from = $c['from'] !== '' ? $c['from'] : $c['user'];
+    // «Ответить» в письме — на почту поддержки из подвала, если письма уходят с другого ящика
+    $replyTo = content('footer')['email'];
+    $replyTo = filter_var($replyTo, FILTER_VALIDATE_EMAIL) && strcasecmp($replyTo, $from) !== 0 ? "\r\nReply-To: <$replyTo>" : '';
     $context = stream_context_create(['ssl' => ['peer_name' => $c['host'], 'verify_peer' => true, 'verify_peer_name' => true]]);
     $s = @stream_socket_client(($c['secure'] === 'ssl' ? 'ssl://' : 'tcp://') . $c['host'] . ':' . $c['port'], $errno, $errstr, 15, STREAM_CLIENT_CONNECT, $context);
     if (!$s) {
@@ -596,7 +599,7 @@ function smtp_send(string $to, string $subject, string $text, ?string $html = nu
                 . rtrim(chunk_split(base64_encode($text), 76, "\r\n")) . "\r\n"
                 . "--$boundary\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
                 . rtrim(chunk_split(base64_encode($html), 76, "\r\n")) . "\r\n--$boundary--";
-        $say('From: ' . $b($c['from_name']) . " <$from>\r\nTo: <$to>\r\nSubject: " . $b($subject) . "\r\nDate: " . date('r')
+        $say('From: ' . $b($c['from_name']) . " <$from>$replyTo\r\nTo: <$to>\r\nSubject: " . $b($subject) . "\r\nDate: " . date('r')
             // Message-ID — от домена отправителя: чужой домен рядом с From антиспам считает признаком подделки
             . "\r\nMessage-ID: <" . bin2hex(random_bytes(12)) . '@' . (substr(strrchr($from, '@'), 1) ?: 'localhost') . ">\r\nMIME-Version: 1.0\r\n"
             . $payload . "\r\n.", 250);

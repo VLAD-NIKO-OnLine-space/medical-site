@@ -250,9 +250,16 @@ check(!str_contains((string) @file_get_contents("$dir/data/payments.log"), $mail
 $own = mails(true);
 check(count($own) === 1 && str_contains($own[0]['text'], 'Заказ: №1') && str_contains($own[0]['text'], 'anna@test.ru (Анна)') && str_contains($own[0]['text'], "Сумма: 5 000 ₽\n")
     && str_contains($own[0]['text'], 'Письмо покупателю: ушло') && !str_contains($own[0]['text'], $mailPassword) && !site_links($own[0]['text']), 'владельцу — письмо о продаже: заказ, сумма, покупатель, без пароля и ссылок');
-check(str_contains($m[0]['text'], 'bestoncolog@yandex.com'), 'в письме адрес поддержки из подвала');
+check(str_contains($m[0]['text'], 'bestoncolog@mail.ru'), 'в письме адрес поддержки из подвала');
+check(str_contains($m[0]['head'], "From: =?UTF-8?B?") && str_contains($m[0]['head'], '<robot@test.ru>') && str_contains($m[0]['head'], "\r\nReply-To: <bestoncolog@mail.ru>\r\n"), 'письмо от SMTP-ящика, «Ответить» — на почту поддержки');
 $offer = http('GET', '/usloviya/')[2];
-check(str_contains($offer, 'bestoncolog@yandex.com') && !str_contains($offer, 'mail.ru'), 'оферта: почта из подвала, вписанного mail.ru нет');
+check(str_contains($offer, 'bestoncolog@mail.ru') && stripos($offer, 'innel11') === false && !str_contains($offer, 'yandex.com'), 'оферта: почта из подвала, старых адресов нет');
+foreach (['/konfidencialnost/' => 'политика', '/soglasie-na-obrabotku-dannyh/' => 'согласие на ПДн', '/soglasie-cookie/' => 'согласие на cookie'] as $path => $doc) {
+    $r = http('GET', $path);
+    check($r[0] === 200 && stripos($r[2], 'innel11') === false && !str_contains($r[2], '{email}') && !str_contains($r[2], 'yandex.com'), "$doc: почта из подвала, без INNEL11 и сырых {email}");
+}
+check(substr_count(http('GET', '/konfidencialnost/')[2], 'mailto:bestoncolog@mail.ru') >= 2, 'политика: bestoncolog@mail.ru в п. 8.2 и в данных оператора');
+check(str_contains(http('GET', '/soglasie-na-obrabotku-dannyh/')[2], 'mailto:bestoncolog@mail.ru'), 'согласие на ПДн: отзыв — на bestoncolog@mail.ru');
 check(str_contains($offer, 'редакция от 7 декабря 2026 г.'), 'оферта: новая редакция 7 декабря');
 $r = http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => $mailPassword]);
 check($r[0] === 303 && location($r) === '/kabinet/' && isset($r[3]['bo_auth']), 'вход по логину и паролю из письма');

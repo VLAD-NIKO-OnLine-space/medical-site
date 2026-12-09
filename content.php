@@ -294,7 +294,7 @@ return [
         'title' => 'Подвал',
         'fields' => [
             'tagline' => ['label' => 'Текст под логотипом', 'type' => 'textarea', 'optional' => true, 'default' => 'Самые актуальные вопросы, возникающие у женщин с диагнозом рак молочной железы'],
-            'email' => ['label' => 'Почта поддержки', 'type' => 'text', 'optional' => true, 'hint' => 'Ссылкой под текстом. Подставляется и в документы, и в ответы FAQ — менять только здесь. Пусто — не показывается', 'default' => 'bestoncolog@yandex.com'],
+            'email' => ['label' => 'Почта поддержки', 'type' => 'text', 'optional' => true, 'hint' => 'Ссылкой под текстом. Подставляется и в документы, и в ответы FAQ — менять только здесь. Пусто — не показывается', 'default' => 'bestoncolog@mail.ru'],
             'phone' => ['label' => 'Телефон', 'type' => 'text', 'optional' => true, 'hint' => 'Платёжные сервисы требуют телефон на сайте. Например, «+7 900 123-45-67». Пусто — не показывается', 'default' => ''],
             'disclaimer' => ['label' => 'Предупреждение', 'type' => 'textarea', 'optional' => true, 'hint' => 'Мелкий текст внизу с иконкой «i»', 'default' => 'Информационные материалы для пациентов. Не заменяют индивидуальную консультацию врача.'],
             'copyright' => ['label' => 'Копирайт', 'type' => 'text', 'hint' => 'Выводится как «© текущий год ваш текст»', 'default' => 'bestoncolog.ru'],
@@ -334,10 +334,10 @@ return [
         'url' => '/konfidencialnost/',
         'fields' => [
             'meta_title' => ['label' => 'Title страницы', 'type' => 'text', 'hint' => 'Заголовок вкладки браузера и поисковой выдачи', 'default' => 'Политика в отношении обработки персональных данных — BestOncolog'],
-            'meta_description' => ['label' => 'Description страницы', 'type' => 'textarea', 'hint' => 'Описание для поисковиков', 'default' => 'Политика обработки персональных данных на сайте BestOncolog. Редакция от 23 ноября 2026 года.'],
+            'meta_description' => ['label' => 'Description страницы', 'type' => 'textarea', 'hint' => 'Описание для поисковиков', 'default' => 'Политика обработки персональных данных на сайте BestOncolog. Редакция от 9 декабря 2026 года.'],
             'title' => ['label' => 'Заголовок H1', 'type' => 'text', 'default' => 'ПОЛИТИКА В ОТНОШЕНИИ ОБРАБОТКИ ПЕРСОНАЛЬНЫХ ДАННЫХ'],
             'location' => ['label' => 'Место составления', 'type' => 'text', 'optional' => true, 'default' => 'г. Ростов-на-Дону'],
-            'updated' => ['label' => 'Дата редакции', 'type' => 'text', 'optional' => true, 'hint' => 'Меняйте при каждой правке политики', 'default' => 'Редакция от 23 ноября 2026 года'],
+            'updated' => ['label' => 'Дата редакции', 'type' => 'text', 'optional' => true, 'hint' => 'Меняйте при каждой правке политики', 'default' => 'Редакция от 9 декабря 2026 года'],
             'intro' => ['label' => 'Вступление', 'type' => 'textarea', 'optional' => true, 'default' => ''],
             'sections' => [
                 'label' => 'Разделы',

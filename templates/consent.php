@@ -1,6 +1,9 @@
 <?php
 $page['title'] = $consent['label'] . ' — BestOncolog';
 $page['description'] = $consent['label'] . ' для пользователей сайта BestOncolog.';
+// почта и реквизиты — из «Подвала», как в doc.php
+$tokens = seller_tokens();
+array_walk_recursive($consent, static function (&$v) use ($tokens) { $v = strtr($v, $tokens); });
 ?>
 <article class="doc doc--consent" aria-labelledby="doc-title">
 <header class="container doc__head">
