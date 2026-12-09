@@ -95,8 +95,10 @@ $portrait = match ($i + 1) {
 <?php else: ?>
 <span class="cabinet__btn cabinet__btn--off"><?= icon('clock', '', 18) ?>Видео скоро</span>
 <?php endif; ?>
+<?php if (chapter_has_chat($ch)): ?>
 <?php $n = chat_count($i + 1); ?>
 <button class="btn btn--ghost cabinet__btn" type="button" data-chat="<?= $i + 1 ?>" data-chapter="<?= e($label) ?>" aria-haspopup="dialog"><?= icon('message-circle', '', 18) ?><?= e($p['exchange_label']) ?><?php if ($n): ?><span class="chapter__chat-count"><?= $n ?></span><?php endif; ?></button>
+<?php endif; ?>
 </div>
 <?php endif; ?>
 </div>

@@ -46,6 +46,12 @@ function chat_messages(int $chapter, int $viewerId): array
     ], array_reverse($q->fetchAll()));
 }
 
+/** У вступления и заключения нет «Обмена опытом» — обсуждать в них нечего. По названию главы из админки. */
+function chapter_has_chat(array $ch): bool
+{
+    return !in_array(trim($ch['title'] ?? ''), ['Вступление', 'Заключение'], true);
+}
+
 function chat_count(int $chapter): int
 {
     $q = chat_db()->prepare('SELECT COUNT(*) FROM chat_messages WHERE chapter = ?');
@@ -68,9 +74,9 @@ function chat_endpoint(): void
         http_response_code(403);
         exit(json_encode(['ok' => false, 'auth' => 'expired', 'error' => 'Ваш доступ закрыт. Если это ошибка, напишите в поддержку.'], JSON_UNESCAPED_UNICODE));
     }
-    $total = count(content('program')['chapters']);
+    $chapters = content('program')['chapters'];
     $chapter = (int) ($_REQUEST['ch'] ?? 0);
-    if ($chapter < 1 || $chapter > $total) {
+    if ($chapter < 1 || $chapter > count($chapters) || !chapter_has_chat($chapters[$chapter - 1])) {
         http_response_code(404);
         exit(json_encode(['ok' => false, 'error' => 'Такой главы нет.'], JSON_UNESCAPED_UNICODE));
     }
@@ -112,12 +118,12 @@ function chat_recent(int $limit = 300): array
 /** «Опыт» из админки: запись от имени автора истории, не привязана к клиенту. Возвращает текст ошибки или null. */
 function chat_add_story(int $chapter, string $date, string $author, string $title, string $text): ?string
 {
-    $total = count(content('program')['chapters']);
+    $chapters = content('program')['chapters'];
     $author = clean_text($author, 60, false);
     $title = clean_text($title, CHAT_TITLE_MAX, false);
     $text = clean_text($text, 3000, true);
     $at = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
-    if ($chapter < 1 || $chapter > $total) {
+    if ($chapter < 1 || $chapter > count($chapters) || !chapter_has_chat($chapters[$chapter - 1])) {
         return 'Выберите главу.';
     }
     if ($at === false) {

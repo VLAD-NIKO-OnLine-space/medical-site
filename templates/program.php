@@ -57,7 +57,8 @@ if ($access) {
 <?php if ($ch['text'] !== ''): ?>
 <p class="chapter__text"><?= e(typo($ch['text'])) ?></p>
 <?php endif; ?>
-<?php /* «Обмен опытом»: с доступом — чат главы (chat.js), без доступа — окно с предложением купить */ ?>
+<?php /* «Обмен опытом»: с доступом — чат главы (chat.js), без доступа — окно с предложением купить; во вступлении и заключении его нет */ ?>
+<?php if (chapter_has_chat($ch)): ?>
 <div class="chapter__exchange">
 <?php if ($access): ?>
 <?php $n = chat_count($i + 1); ?>
@@ -66,6 +67,7 @@ if ($access) {
 <button class="chapter__chat" type="button" data-exchange data-chapter="Глава <?= sprintf('%02d', $i + 1) ?> · <?= e($ch['title']) ?>" aria-haspopup="dialog"><?= icon('message-circle', '', 20) ?><span><?= e($c['exchange_label']) ?></span><?= icon('lock', '', 16) ?></button>
 <?php endif; ?>
 </div>
+<?php endif; ?>
 </li>
 <?php endforeach; ?>
 </ol>

@@ -3309,6 +3309,11 @@ button.cabinet__cover:focus-visible {
   padding-top: 24px;
 }
 
+/* вступление и заключение — без «Обмена опытом»: «Смотреть» во всю ширину */
+.cabinet__card-actions > :only-child {
+  grid-column: 1 / -1;
+}
+
 .cabinet__btn {
   min-height: 52px;
   padding: 0 16px;

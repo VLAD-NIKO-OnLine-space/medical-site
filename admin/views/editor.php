@@ -87,6 +87,7 @@ $chapters = content('program')['chapters'];
 <select class="field__input" id="story-chapter" name="story[chapter]" form="chat-add" required>
 <option value="">Выберите главу</option>
 <?php foreach ($chapters as $i => $ch): ?>
+<?php if (!chapter_has_chat($ch)) continue; ?>
 <option value="<?= $i + 1 ?>"<?= (int) ($story['chapter'] ?? 0) === $i + 1 ? ' selected' : '' ?>>Глава <?= sprintf('%02d', $i + 1) ?> · <?= e($ch['title']) ?></option>
 <?php endforeach; ?>
 </select>

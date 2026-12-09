@@ -304,6 +304,17 @@ $r = http('POST', '/parol/', ['t' => $t['t'], 'password' => 'Anna-pass-1', 'pass
 $annaAuth = $r[3]['bo_auth'] ?? '';
 check($r[0] === 303 && location($r) === '/kabinet/' && $annaAuth !== '', 'пароль задан → вход (cookie bo_auth) и редирект в /kabinet/');
 check(str_contains(http('GET', '/kabinet/', [], ['bo_auth' => $annaAuth])[2], 'Доступ открыт'), 'кабинет: «Доступ открыт»');
+// «Обмен опытом» — во всех главах, кроме вступления (1) и заключения (17)
+$chats = static fn(string $html): array => preg_match_all('/data-chat="(\d+)"/', $html, $mm) ? array_map('intval', $mm[1]) : [];
+$exchanges = static fn(string $html): int => preg_match_all('/data-exchange data-chapter=/', $html);
+$last = count(content('program')['chapters']);
+foreach (['/kabinet/' => 'кабинет', '/' => 'главная с доступом'] as $path => $where) {
+    $ids = $chats(http('GET', $path, [], ['bo_auth' => $annaAuth])[2]);
+    check(count($ids) === $last - 2 && !in_array(1, $ids, true) && !in_array($last, $ids, true), "$where: «Обмен опытом» у глав 2–" . ($last - 1) . ', у вступления и заключения нет');
+}
+check($exchanges(http('GET', '/')[2]) === $last - 2, 'главная без доступа: кнопок «Обмен опытом» на 2 меньше, чем глав');
+check(http('GET', '/chat/?ch=1', [], ['bo_auth' => $annaAuth])[0] === 404 && http('GET', "/chat/?ch=$last", [], ['bo_auth' => $annaAuth])[0] === 404
+    && http('GET', '/chat/?ch=2', [], ['bo_auth' => $annaAuth])[0] === 200, '/chat/: у вступления и заключения чата нет, у главы 2 есть');
 check(str_contains(http('POST', '/parol/', ['t' => $t['t'], 'password' => 'Other-pass-2', 'password2' => 'Other-pass-2'])[2], 'устарела или уже использована'), 'повторно та же ссылка не работает');
 check(str_contains(http('GET', $pageLink)[2], 'устарела или уже использована'), 'другая выданная ссылка после смены пароля тоже погашена');
 check(!str_contains(http('GET', '/oplata/?zakaz=1', [], ['bo_order' => $browserA])[2], '/parol/?t='), 'страница возврата больше не выдаёт ссылку');
