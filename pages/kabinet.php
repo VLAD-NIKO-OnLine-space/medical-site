@@ -50,6 +50,16 @@ $page['description'] = 'Личный кабинет зрителя видеог�
 </button>
 <?php endif; ?>
 </div>
+<?php /* установка как приложения: Android — кнопка (header.js снимает hidden), iPhone — подсказка; в приложении и на компьютере не видно */ ?>
+<div class="cabinet__app" data-pwa-install-wrap hidden>
+<span class="cabinet__app-icon"><?= icon('arrow-down-to-line', '', 22) ?></span>
+<p class="cabinet__app-text"><strong>Видеогид на экране телефона</strong> <?= e(typo('Главы — с рабочего стола в одно касание.')) ?></p>
+<button class="btn cabinet__app-btn" type="button" data-pwa-install hidden><?= icon('arrow-down-to-line', '', 18) ?>Установить приложение</button>
+</div>
+<div class="cabinet__app" data-pwa-ios hidden>
+<span class="cabinet__app-icon"><?= icon('arrow-down-to-line', '', 22) ?></span>
+<p class="cabinet__app-text"><strong>Видеогид на экране телефона</strong> <?= e(typo('В Safari: «Поделиться» внизу экрана → «На экран „Домой“».')) ?></p>
+</div>
 <?php if ($chapters): ?>
 <h2 class="cabinet__subtitle" id="kabinet-chapters">Главы видеогида</h2>
 <ol class="cabinet__chapters">

@@ -19,7 +19,10 @@
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<?php /* установка как приложения — только вошедшим: гостю с рекламы браузер не должен предлагать «Установить» */ ?>
+<?php if (current_client()): ?>
 <link rel="manifest" href="/site.webmanifest">
+<?php endif; ?>
 <meta name="theme-color" content="#f1f9f9">
 <?php /* шрифт нужен уже первому экрану: браузер начинает качать его вместе с CSS, а не после разбора стилей */ ?>
 <link rel="preload" href="/assets/fonts/inter-core.woff2" as="font" type="font/woff2" crossorigin>

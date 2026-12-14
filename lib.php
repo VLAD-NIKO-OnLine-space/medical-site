@@ -431,7 +431,7 @@ function manifest(): string
         'name' => $name,
         'short_name' => $name,
         'lang' => site()['lang'],
-        'start_url' => '/',
+        'start_url' => '/kabinet/',
         'display' => 'standalone',
         'background_color' => '#f1f9f9',
         'theme_color' => '#f1f9f9',

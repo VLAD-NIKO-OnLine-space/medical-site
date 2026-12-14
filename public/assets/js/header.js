@@ -88,25 +88,34 @@ if (account) {
   });
 }
 
-// установка сайта как приложения: кнопка в шапке появляется, только когда браузер прислал beforeinstallprompt
-// (Chrome, Edge, Яндекс, Samsung — не раньше 30 секунд на сайте и одного касания); уже установлено — кнопки нет
-const install = header.querySelector("[data-pwa-install]");
+// установка сайта как приложения — только вошедшим (гостям сервер не отдаёт манифест, и браузер ничего не предлагает).
+// Кнопки [data-pwa-install] (шапка, кабинет) появляются, когда браузер прислал beforeinstallprompt
+// (Chrome, Яндекс, Edge, Samsung); в установленном приложении их нет. iPhone такого события не шлёт —
+// там кабинет показывает подсказку [data-pwa-ios]: «Поделиться» → «На экран Домой».
+const installButtons = document.querySelectorAll("[data-pwa-install]");
 const standalone = () => navigator.standalone === true
   || window.matchMedia("(display-mode: standalone), (display-mode: minimal-ui), (display-mode: fullscreen)").matches;
 let installEvent = null;
 const setInstall = (event) => {
   installEvent = event;
-  install.hidden = !event;
+  for (const el of document.querySelectorAll("[data-pwa-install-wrap], [data-pwa-install]")) el.hidden = !event;
+  if (event) for (const el of document.querySelectorAll("[data-pwa-ios]")) el.hidden = true; // есть кнопка — подсказка не нужна
 };
-window.addEventListener("beforeinstallprompt", (e) => {
-  e.preventDefault();
-  if (!standalone()) setInstall(e);
-});
-window.addEventListener("appinstalled", () => setInstall(null));
-install.addEventListener("click", async () => {
-  if (!installEvent) return;
-  const request = installEvent;
-  setInstall(null);
-  await request.prompt().catch(() => {});
-  // отказались — браузер пришлёт beforeinstallprompt снова, и кнопка вернётся
-});
+if (installButtons.length) {
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    if (!standalone()) setInstall(e);
+  });
+  window.addEventListener("appinstalled", () => setInstall(null));
+  for (const btn of installButtons) {
+    btn.addEventListener("click", async () => {
+      if (!installEvent) return;
+      const request = installEvent;
+      setInstall(null);
+      await request.prompt().catch(() => {});
+      // отказались — браузер пришлёт beforeinstallprompt снова, и кнопки вернутся
+    });
+  }
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (ios && !standalone()) for (const el of document.querySelectorAll("[data-pwa-ios]")) el.hidden = false;
+}

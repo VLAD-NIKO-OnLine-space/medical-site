@@ -312,6 +312,13 @@ foreach (['/kabinet/' => 'кабинет', '/' => 'главная с досту�
     $ids = $chats(http('GET', $path, [], ['bo_auth' => $annaAuth])[2]);
     check(count($ids) === $last - 2 && !in_array(1, $ids, true) && !in_array($last, $ids, true), "$where: «Обмен опытом» у глав 2–" . ($last - 1) . ', у вступления и заключения нет');
 }
+// установка как приложения — только вошедшим: гостю нет ни манифеста (браузер не предложит «Установить»), ни кнопки
+$guest = http('GET', '/')[2];
+check(!str_contains($guest, 'rel="manifest"') && !str_contains($guest, 'data-pwa-install'), 'гость: без манифеста и кнопки установки');
+$home = http('GET', '/', [], ['bo_auth' => $annaAuth])[2];
+$cab = http('GET', '/kabinet/', [], ['bo_auth' => $annaAuth])[2];
+check(str_contains($home, 'rel="manifest"') && str_contains($home, 'data-pwa-install') && str_contains($cab, 'data-pwa-install-wrap') && str_contains($cab, 'data-pwa-ios'), 'вошедший: манифест, кнопка в шапке и блок установки в кабинете');
+check((json_decode(http('GET', '/site.webmanifest')[2], true)['start_url'] ?? '') === '/kabinet/', 'приложение открывается в кабинете');
 check($exchanges(http('GET', '/')[2]) === $last - 2, 'главная без доступа: кнопок «Обмен опытом» на 2 меньше, чем глав');
 check(http('GET', '/chat/?ch=1', [], ['bo_auth' => $annaAuth])[0] === 404 && http('GET', "/chat/?ch=$last", [], ['bo_auth' => $annaAuth])[0] === 404
     && http('GET', '/chat/?ch=2', [], ['bo_auth' => $annaAuth])[0] === 200, '/chat/: у вступления и заключения чата нет, у главы 2 есть');
