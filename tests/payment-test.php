@@ -191,6 +191,8 @@ function site_links(string $s): bool
     return (bool) preg_match('~https?://(www\.)?bestoncolog\.ru|href="[^"]*bestoncolog\.ru~i', $s);
 }
 $db = new PDO("sqlite:$dir/data/site.sqlite", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+// копия локальной базы могла прийти с комплектами врачей — тест начинает без них (промокоды выключены, пока комплектов нет)
+$db->exec('DROP TABLE IF EXISTS doctors; DROP TABLE IF EXISTS promo_attempts');
 $q = fn(string $sql, array $args = []) => ($s = $db->prepare($sql)) && $s->execute($args) ? $s->fetchAll() : [];
 $order = fn(int $id) => $q('SELECT * FROM orders WHERE id = ?', [$id])[0] ?? null;
 $clientsBefore = (int) $q('SELECT COUNT(*) n FROM clients')[0]['n'];
@@ -436,13 +438,13 @@ echo "15. Админка: цена — одна на весь сайт и на �
 file_put_contents("$dir/payment-config.php", '<?php return ' . var_export($config, true) . ';'); // боевые (не test_) ключи — форма видна всем
 check(str_contains(http('GET', '/')[2], "5\u{A0}000\u{A0}₽"), 'по умолчанию на сайте 5 000 ₽');
 $page = http('GET', '/admin/cena/', [], $adm)[2];
-check(str_contains($page, 'Цена, ₽') && str_contains($page, 'name="content[price][amount]"'), 'вкладка «Цена»: одно поле');
+check(str_contains($page, 'Цена, ₽') && str_contains($page, 'name="content[price][amount]"') && str_contains($page, 'name="content[promo][discount]"') && str_contains($page, 'name="content[promo][bonus]"'), 'вкладка «Цена»: цена, скидка по промокоду и бонус врачу');
 http('POST', '/admin/cena/', ['csrf' => $csrfOf($page), 'action' => 'save', 'content' => ['price' => ['amount' => 'abc']]], $adm);
 check(payment_amount() === 5000 && str_contains(http('GET', '/')[2], "5\u{A0}000\u{A0}₽"), 'неверная цена не сохраняется');
-http('POST', '/admin/cena/', ['csrf' => $csrfOf($page), 'action' => 'save', 'content' => ['price' => ['amount' => '7 490 ₽']]], $adm);
+http('POST', '/admin/cena/', ['csrf' => $csrfOf($page), 'action' => 'save', 'content' => ['price' => ['amount' => '7 490 ₽'], 'promo' => ['discount' => '1000', 'bonus' => '1500']]], $adm);
 $home = http('GET', '/')[2];
 check(str_contains($home, "7\u{A0}490\u{A0}₽") && !str_contains($home, "5\u{A0}000\u{A0}₽"), '«7 490 ₽» из админки → на главной 7 490 ₽, старой цены нет');
-check(str_contains(http('GET', '/oplata/')[2], "Оплатить 7\u{A0}490\u{A0}₽"), 'кнопка на форме оплаты — новая цена');
+check(str_contains(http('GET', '/oplata/')[2], "Оплатить <span data-pay-amount>7\u{A0}490\u{A0}₽"), 'кнопка на форме оплаты — новая цена');
 $db->exec('UPDATE orders SET created_at = created_at - 7200'); // снять лимит заказов с IP
 $n = count(api_state()['requests']);
 $buy('price@test.ru');
@@ -450,7 +452,7 @@ $req = api_state()['requests'][$n] ?? ['body' => []];
 check(($req['body']['amount'] ?? null) === ['value' => '7490.00', 'currency' => 'RUB'] && ($req['body']['receipt']['items'][0]['amount']['value'] ?? '') === '7490.00', 'ЮKassa получает 7490.00 — ту же цену, что на сайте, и в чеке тоже');
 
 echo "16. Врачи: комплекты кодов для типографии\n";
-$db->exec('DELETE FROM doctors; DELETE FROM sqlite_sequence WHERE name = \'doctors\''); // копия локальной базы могла прийти с комплектами
+check(!str_contains(http('GET', '/')[2], 'Скидка по промокоду') && !str_contains(http('GET', '/oplata/')[2], 'name="promo"'), 'пока комплектов нет — ни надписи о скидке, ни поля промокода');
 $page = http('GET', '/admin/vrachi/', [], $adm)[2];
 check(str_contains($page, 'Выпустить комплекты') && str_contains($page, 'Комплектов пока нет'), 'вкладка «Врачи»: выпуск комплектов, пока пусто');
 check(!str_contains(http('GET', '/admin/vrachi/')[2], 'Выпустить комплекты'), 'без входа в админку вкладки не видно');
@@ -478,6 +480,70 @@ check($k5['name'] === 'Иванова Мария Петровна' && $k5['email
 http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_save', 'id' => '5', 'name' => 'Иванова', 'email' => 'не почта'], $adm);
 check(str_contains(http('GET', '/admin/vrachi/', [], $adm)[2], 'Почта указана неверно') && $q('SELECT name FROM doctors WHERE id = 5')[0]['name'] === 'Иванова Мария Петровна', 'неверная почта — отказ, данные прежние');
 check(!str_contains(http('GET', '/')[2], 'Иванова') && !str_contains(http('GET', '/')[2], $k5['promo_code']), 'на сайте врачей не видно');
+
+echo "17. Промокод для пациенток: скидка, оплата, бонус врачу\n";
+// цена из шага 15 — вернуть 5 000 ₽; скидка 1 000 и бонус 1 500 — по умолчанию
+http('POST', '/admin/cena/', ['csrf' => $csrfOf(http('GET', '/admin/cena/', [], $adm)[2]), 'action' => 'save', 'content' => ['price' => ['amount' => '5000'], 'promo' => ['discount' => '1000', 'bonus' => '1500']]], $adm);
+$db->exec('UPDATE orders SET created_at = created_at - 7200');
+$kit = $q('SELECT * FROM doctors WHERE id = 5')[0];
+$home = http('GET', '/')[2];
+check(str_contains($home, "Скидка по промокоду 1\u{A0}000\u{A0}₽") && !str_contains($home, $kit['promo_code']), 'главная: у цены «Скидка по промокоду 1 000 ₽», самих кодов нет');
+$form = http('GET', '/oplata/')[2];
+check(str_contains($form, 'name="promo"') && str_contains($form, 'value=""') && str_contains($form, "Оплатить <span data-pay-amount>5\u{A0}000\u{A0}₽"), 'форма: пустое поле промокода, к оплате 5 000 ₽');
+// QR: /?s=код → cookie и главная без кода в адресе; на оплате код уже стоит и сумма со скидкой
+$r = http('GET', '/?s=' . $kit['promo_code']);
+check($r[0] === 302 && location($r) === '/' && ($r[3]['bo_promo'] ?? '') === $kit['promo_code'], 'QR /?s=код: промокод запомнен, переход на обычную главную');
+$r2 = http('GET', '/?s=0000');
+check($r2[0] === 302 && location($r2) === '/' && !isset($r2[3]['bo_promo']), 'QR с несуществующим кодом — просто главная, без cookie');
+$promoCookie = ['bo_promo' => $kit['promo_code']];
+$form = http('GET', '/oplata/', [], $promoCookie)[2];
+check(str_contains($form, 'value="' . $kit['promo_code'] . '"') && str_contains($form, "Оплатить <span data-pay-amount>4\u{A0}000\u{A0}₽") && str_contains($form, "<s>5\u{A0}000\u{A0}₽</s>"), 'после QR: на оплате промокод подставлен, 5 000 → 4 000 ₽');
+$buyPromo = fn(string $email, string $code, array $cookies = []) => http('POST', '/oplata/', ['email' => $email, 'promo' => $code, 'offer' => '1', 'privacy' => '1', 'personal' => '1', 'website' => ''], $cookies, ['Origin: http://127.0.0.1:' . $sitePort]);
+$n = count(api_state()['requests']);
+$r = $buyPromo('promo@test.ru', ' ' . substr($kit['promo_code'], 0, 2) . ' ' . substr($kit['promo_code'], 2));
+$req = api_state()['requests'][$n] ?? ['body' => []];
+$o = $q('SELECT * FROM orders WHERE email = ?', ['promo@test.ru'])[0] ?? [];
+check($r[0] === 303 && ($req['body']['amount']['value'] ?? '') === '4000.00' && ($req['body']['receipt']['items'][0]['amount']['value'] ?? '') === '4000.00', 'промокод с пробелами: ЮKassa и чек — 4000.00');
+check((int) ($o['amount'] ?? 0) === 4000 && (int) $o['discount'] === 1000 && (int) $o['bonus'] === 1500 && (int) $o['doctor_id'] === 5 && $o['promo_code'] === $kit['promo_code'], 'заказ: 4 000 ₽, скидка 1 000, бонус 1 500, комплект №5');
+$pid = $o['payment_id'];
+api_set($pid, ['status' => 'succeeded', 'paid' => true]);
+check(webhook($pid) === 200 && $order((int) $o['id'])['status'] === 'succeeded', 'оплата по промокоду проходит: сумма в ЮKassa = сумма заказа');
+$sale = mails(true);
+check(str_contains(end($sale)['text'] ?? '', "Промокод: {$kit['promo_code']} — комплект №5, скидка 1000 ₽, бонус врачу 1500 ₽"), 'письмо владельцу: промокод, комплект, скидка и бонус');
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+check(str_contains($page, 'Оплат по промокоду: <strong>1</strong> · начислено бонусов: <strong>1' . "\u{A0}" . '500' . "\u{A0}₽"), 'вкладка «Врачи»: у комплекта №5 одна оплата и 1 500 ₽ бонусов');
+check(str_contains(http('GET', '/admin/pokupateli/', [], $adm)[2], 'промокод ' . $kit['promo_code'] . ', комплект №5'), '«Покупатели», заказы: видно промокод и комплект');
+$r = $buyPromo('wrong@test.ru', '0000');
+check(str_contains($r[2], 'Такого промокода нет') && !$q('SELECT 1 FROM orders WHERE email = ?', ['wrong@test.ru']), 'неверный промокод — ошибка, заказ не создан');
+$r = $buyPromo('plain@test.ru', '');
+$o2 = $q('SELECT * FROM orders WHERE email = ?', ['plain@test.ru'])[0] ?? [];
+check($r[0] === 303 && (int) ($o2['amount'] ?? 0) === 5000 && $o2['doctor_id'] === null && (int) $o2['bonus'] === 0, 'без промокода — 5 000 ₽, бонуса нет');
+// бонус и скидка из админки — только для новых заказов
+http('POST', '/admin/cena/', ['csrf' => $csrfOf(http('GET', '/admin/cena/', [], $adm)[2]), 'action' => 'save', 'content' => ['price' => ['amount' => '5000'], 'promo' => ['discount' => '500', 'bonus' => '2000']]], $adm);
+check((int) $q('SELECT bonus FROM orders WHERE email = ?', ['promo@test.ru'])[0]['bonus'] === 1500 && str_contains(http('GET', '/')[2], "Скидка по промокоду 500\u{A0}₽"), 'новые суммы в админке: на сайте скидка 500 ₽, прошлый бонус остался 1 500');
+$r = http('POST', '/admin/cena/', ['csrf' => $csrfOf(http('GET', '/admin/cena/', [], $adm)[2]), 'action' => 'save', 'content' => ['price' => ['amount' => '5000'], 'promo' => ['discount' => '5000', 'bonus' => '1500']]], $adm);
+check(str_contains($r[2], 'Скидка должна быть меньше цены') && str_contains(http('GET', '/')[2], "Скидка по промокоду 500\u{A0}₽"), 'админка: скидку не меньше цены не сохранить, прежняя 500 ₽ действует');
+http('POST', '/admin/cena/', ['csrf' => $csrfOf(http('GET', '/admin/cena/', [], $adm)[2]), 'action' => 'save', 'content' => ['price' => ['amount' => '5000'], 'promo' => ['discount' => '1000', 'bonus' => '1500']]], $adm);
+// ошибка в промокоде: сумма со скидкой не показывается, поле подсвечено
+$r = $buyPromo('typo@test.ru', '9999');
+check(str_contains($r[2], 'Такого промокода нет') && str_contains($r[2], 'data-promo-bad') && str_contains($r[2], "Оплатить <span data-pay-amount>5\u{A0}000\u{A0}₽") && !str_contains($r[2], '<p class="pay-promo__total" data-promo-total>'), 'неверный промокод: на кнопке полная цена, скидку не обещаем');
+// cookie с чужим или подделанным кодом: в поле не подставляется и стирается
+$r = http('GET', '/oplata/', [], ['bo_promo' => '9998']);
+check(str_contains($r[2], 'name="promo"') && !str_contains($r[2], 'value="9998"') && str_contains($r[1], 'bo_promo=deleted'), 'cookie с несуществующим кодом — поле пустое, cookie стёрта');
+// перебор промокодов: 10 неверных за час с IP — дальше отказ даже для верного
+$db->exec('UPDATE orders SET created_at = created_at - 7200');
+for ($i = 0; $i < 9; $i++) {
+    $buyPromo('brute@test.ru', (string) (2000 + $i));
+}
+$r = $buyPromo('brute@test.ru', $kit['promo_code']);
+check(str_contains($r[2], 'Слишком много попыток ввести промокод') && !$q('SELECT 1 FROM orders WHERE email = ?', ['brute@test.ru']), 'перебор: после 10 неверных промокодов за час — отказ');
+$db->exec('DELETE FROM promo_attempts');
+for ($i = 0; $i < 10; $i++) {
+    http('GET', '/?s=' . (3000 + $i));
+}
+$r = http('GET', '/?s=' . $kit['promo_code']);
+check(!isset($r[3]['bo_promo']), 'перебор через ссылку QR тоже считается: после 10 неверных верный код не запоминается');
+$db->exec('DELETE FROM promo_attempts');
 
 check(!preg_match('/(Fatal|Warning|Deprecated)/', (string) file_get_contents("$dir/site.log")), 'в логе сайта нет ошибок PHP');
 echo $failed ? "\nПРОВАЛЕНО: $failed\nЛоги: $dir\n" : "\nВсё прошло. Временная папка: $dir\n";

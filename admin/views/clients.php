@@ -1,7 +1,7 @@
 <?php
 /* вкладка «Покупатели»: свои формы на каждую строку, поэтому не внутри формы редактора */
 $clients = client_list();
-$orders = payment_db()->query('SELECT id, created_at, email, name, amount, status, payment_id, mailed, client_id FROM orders ORDER BY id DESC LIMIT 300')->fetchAll();
+$orders = payment_db()->query('SELECT id, created_at, email, name, amount, status, payment_id, mailed, client_id, promo_code, doctor_id, discount FROM orders ORDER BY id DESC LIMIT 300')->fetchAll();
 $paidTotal = array_sum(array_column($clients, 'paid_sum'));
 $statuses = ['succeeded' => 'оплачен', 'pending' => 'ждёт оплаты', 'canceled' => 'не оплачен', 'error' => 'платёж не создан', 'new' => 'не дошёл до оплаты'];
 ?>
@@ -67,7 +67,7 @@ $statuses = ['succeeded' => 'оплачен', 'pending' => 'ждёт оплат�
 <?php else: ?>
 <div class="clients">
 <?php foreach ($orders as $o): ?>
-<p class="clients__row">№<?= (int) $o['id'] ?> · <?= date('d.m.Y H:i', (int) $o['created_at']) ?> · <?= e($o['email']) ?><?= $o['name'] !== '' ? ' (' . e($o['name']) . ')' : '' ?> · <?= (int) $o['amount'] ?>&nbsp;₽ · <?= $o['status'] === 'succeeded' ? 'оплачен' . ($o['mailed'] ? ', письмо ушло' : ', <span class="clients__off">письмо не ушло</span>') : '<span class="clients__off">' . e($statuses[$o['status']] ?? $o['status']) . '</span>' ?><?= $o['payment_id'] ? ' · <code>' . e((string) $o['payment_id']) . '</code>' : '' ?></p>
+<p class="clients__row">№<?= (int) $o['id'] ?> · <?= date('d.m.Y H:i', (int) $o['created_at']) ?> · <?= e($o['email']) ?><?= $o['name'] !== '' ? ' (' . e($o['name']) . ')' : '' ?> · <?= (int) $o['amount'] ?>&nbsp;₽<?= $o['promo_code'] !== null ? ' (промокод ' . e($o['promo_code']) . ', комплект №' . (int) $o['doctor_id'] . ', скидка ' . (int) $o['discount'] . '&nbsp;₽)' : '' ?> · <?= $o['status'] === 'succeeded' ? 'оплачен' . ($o['mailed'] ? ', письмо ушло' : ', <span class="clients__off">письмо не ушло</span>') : '<span class="clients__off">' . e($statuses[$o['status']] ?? $o['status']) . '</span>' ?><?= $o['payment_id'] ? ' · <code>' . e((string) $o['payment_id']) . '</code>' : '' ?></p>
 <?php endforeach; ?>
 </div>
 <?php endif; ?>

@@ -22,7 +22,7 @@ $page['title'] = 'Оплата доступа — ' . content('site')['name'];
 $page['description'] = 'Оплата доступа к видеогиду.';
 $page['scripts'][] = '/assets/js/login.js';
 $error = null;
-$form = ['email' => '', 'name' => ''];
+$form = ['email' => '', 'name' => '', 'promo' => ''];
 $order = null;
 $status = null;
 $passwordLink = null;
@@ -50,8 +50,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 } elseif (client_has_access($me)) {
     header('Location: /kabinet/', true, 303);
     exit;
+} else {
+    $form['promo'] = promo_current(); // из QR — уже стоит в поле
 }
 $amount = price_text();
+$discount = promo_enabled() ? promo_discount() : 0;
+$full = payment_amount();
+// сумма со скидкой видна сразу, если в поле 4 цифры (как в login.js); действует ли код — проверяет payment_submit()
+$promoBad = !empty($form['promo_bad']); // промокод только что отклонён — суммы со скидкой не показываем, пока его не исправят
+$promoOk = $discount > 0 && strlen($form['promo']) === 4 && !$promoBad;
 $consents = [
     'offer' => ['Принимаю условия ', 'публичной оферты', '/usloviya/'],
     'privacy' => ['Ознакомлен(а) с ', 'политикой обработки персональных данных', '/konfidencialnost/'],
@@ -97,7 +104,7 @@ $notice = static function (string $text, bool $bad = false): string {
 <?php else: ?>
 <h1 class="login__title" id="pay-title">Оплата <span class="text-accent">доступа</span></h1>
 <p class="login__lead"><?= e(typo($a['card_title'])) ?> — <strong><?= $amount ?></strong>. <?= e(typo('Оплата разовая, картой или через СБП на странице ЮKassa. На почту придут логин и пароль для входа в кабинет и кассовый чек.')) ?></p>
-<form class="login__form" method="post" action="/oplata/" data-pay-form>
+<form class="login__form" method="post" action="/oplata/" data-pay-form<?php if ($discount): ?> data-price="<?= $full ?>" data-discount="<?= $discount ?>"<?php endif; ?>>
 <?php if (payment_test_mode()): ?>
 <?= $notice('Тестовый магазин ЮKassa: деньги не списываются, платите тестовой картой. Эту форму видите только вы.') ?>
 <?php endif; ?>
@@ -113,11 +120,22 @@ $notice = static function (string $text, bool $bad = false): string {
 <input class="login__input ym-disable-keys" type="text" name="name" autocomplete="given-name" maxlength="60" value="<?= e($form['name']) ?>" aria-describedby="pay-name-hint">
 <small class="login__hint" id="pay-name-hint">Так вас увидят другие участники в обсуждениях глав. Без имени — «Участник».</small>
 </label>
+<?php if ($discount): ?>
+<?php /* промокод с визитки врача: из QR подставлен сам; проверяет сервер, скрипт только пересчитывает сумму на кнопке */ ?>
+<div class="login__field pay-promo">
+<label class="login__label" for="pay-promo">Промокод <small>(если есть)</small></label>
+<div class="pay-promo__row">
+<input class="login__input pay-promo__input ym-disable-keys" id="pay-promo" type="text" name="promo" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="4 цифры" value="<?= e($form['promo']) ?>" aria-describedby="pay-promo-hint" data-promo<?= $promoBad ? ' aria-invalid="true" data-promo-bad' : '' ?>>
+<p class="pay-promo__total" data-promo-total<?= $promoOk ? '' : ' hidden' ?>><s><?= e($amount) ?></s> <strong><?= e(rub($full - $discount)) ?></strong></p>
+</div>
+<small class="login__hint" id="pay-promo-hint"><?= e(typo('Промокод из 4 цифр — на визитке BestOncolog. С ним доступ стоит на ' . rub($discount) . ' меньше. Нет промокода — оставьте поле пустым.')) ?></small>
+</div>
+<?php endif; ?>
 <div class="review-form__hp" aria-hidden="true"><label>Сайт <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
 <?php foreach ($consents as $key => [$before, $link, $href]): ?>
 <label class="login__check"><input type="checkbox" name="<?= $key ?>" value="1" required<?= ($_POST[$key] ?? '') === '1' ? ' checked' : '' ?>><span><?= e($before) ?><a href="<?= e($href) ?>" target="_blank"><?= e($link) ?></a></span></label>
 <?php endforeach; ?>
-<button class="btn login__submit" type="submit"><?= icon('lock', 'lock-open') ?>Оплатить <?= $amount ?></button>
+<button class="btn login__submit" type="submit"><?= icon('lock', 'lock-open') ?>Оплатить <span data-pay-amount><?= e($promoOk ? rub($full - $discount) : $amount) ?></span></button>
 </form>
 <p class="login__alt">Уже есть доступ? <a href="/vhod/">Войти</a></p>
 <?php endif; ?>

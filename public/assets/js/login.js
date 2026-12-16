@@ -34,3 +34,26 @@ if (payForm) {
     submit.disabled = true;
   });
 }
+
+// промокод: 4 цифры — сразу показать сумму со скидкой (на кнопке и рядом с полем). Действует ли код, проверяет сервер при оплате
+const promo = payForm?.querySelector("[data-promo]");
+
+if (promo) {
+  const price = +payForm.dataset.price;
+  const discount = +payForm.dataset.discount;
+  const total = payForm.querySelector("[data-promo-total]");
+  const amount = payForm.querySelector("[data-pay-amount]");
+  const rub = (n) => `${n.toLocaleString("ru-RU").replace(/\s/g, "\u00a0")}\u00a0₽`;
+  const sync = () => {
+    // сервер только что отклонил этот код (data-promo-bad) — скидку не обещаем, пока его не исправят
+    const on = promo.value.replace(/\D/g, "").length === 4 && !promo.hasAttribute("data-promo-bad");
+    total.hidden = !on;
+    amount.textContent = rub(on ? price - discount : price);
+  };
+  promo.addEventListener("input", () => {
+    promo.removeAttribute("data-promo-bad");
+    promo.removeAttribute("aria-invalid");
+    sync();
+  });
+  sync();
+}

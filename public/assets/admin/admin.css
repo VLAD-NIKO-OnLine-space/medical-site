@@ -1202,3 +1202,17 @@ textarea.field__input {
 a.admin-btn {
   text-decoration: none;
 }
+
+.kit__sales {
+  margin: -4px 0 0;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.kit__sales strong {
+  color: var(--accent-dark);
+}
+
+.kit__sales--none {
+  color: var(--muted);
+}

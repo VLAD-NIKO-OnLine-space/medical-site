@@ -30,6 +30,10 @@ $docIcons = ['file-text', 'shield-check'];
 <h3 class="access-card__title"><?= e(typo($c['card_title'])) ?></h3>
 <?php if (price_text() !== ''): ?>
 <p class="access-card__price"><?= e(price_text()) ?></p>
+<?php if (promo_enabled()): ?>
+<?php /* скидка — только упоминанием у цены: что делать с промокодом, объясняет форма оплаты */ ?>
+<p class="access-card__promo"><?= icon('badge-check', '', 18) ?><?= e('Скидка по промокоду ' . rub(promo_discount())) ?></p>
+<?php endif; ?>
 <?php endif; ?>
 <?php if ($c['features']): ?>
 <ul class="access-card__features">

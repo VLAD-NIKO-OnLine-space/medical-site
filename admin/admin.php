@@ -80,7 +80,7 @@ function validate_field(array $f, mixed $v, string $name, array &$errors): mixed
             // «5 000 ₽», «5000 руб.» → 5000: пробелы и рубли отбрасываем, остаётся целое число
             $v = preg_replace('/[\s\x{A0}\x{202F}₽]+|руб\.?|р\.$/ui', '', is_string($v) ? $v : '');
             if (!preg_match('/^[1-9]\d{0,6}$/D', $v)) {
-                $errors[$name] = 'Укажите цену целым числом рублей, например 5000.';
+                $errors[$name] = 'Укажите сумму целым числом рублей, например 5000.';
             }
             return $v;
         case 'url':
@@ -320,6 +320,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'save' && isset($_SESSION['admin'])) {
         // сохраняется только открытый раздел — блоки других разделов в форме не участвуют и не трогаются
         [$values, $errors] = validate_all($_POST['content'] ?? [], $blocks);
+        // «Цена»: скидка по промокоду должна быть меньше цены — иначе к оплате 0 ₽ или меньше
+        if (isset($values['price'], $values['promo']) && !$errors && (int) $values['promo']['discount'] >= (int) $values['price']['amount']) {
+            $errors['content[promo][discount]'] = 'Скидка должна быть меньше цены доступа (' . $values['price']['amount'] . ' ₽).';
+        }
         // картинки обрабатываем, только когда остальные поля в порядке, — иначе файл пришлось бы выбирать заново впустую
         $replaced = [];
         $created = [];

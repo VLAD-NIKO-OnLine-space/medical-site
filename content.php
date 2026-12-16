@@ -60,7 +60,7 @@ return [
                 'default' => ['src' => '/assets/img/hero', 'w' => [960, 1280, 1672], 'mw' => [480, 700], 'ext' => 'jpg', 'width' => 1672, 'height' => 941],
             ],
             'image_alt' => ['label' => 'Описание фона (alt)', 'type' => 'text', 'hint' => 'Для поисковиков и незрячих пользователей', 'default' => 'Уютный кабинет врача с цветами и зеленью'],
-            'video_url' => ['label' => 'Видео: ссылка', 'type' => 'url', 'optional' => true, 'hint' => 'Плейлист HLS (.m3u8), .mp4 или ссылка YouTube, Rutube, VK Видео. Пусто — кнопка запуска выключена', 'default' => '/assets/video/intro-v2/index.m3u8'],
+            'video_url' => ['label' => 'Видео: ссылка', 'type' => 'url', 'optional' => true, 'hint' => 'Плейлист HLS (.m3u8), .mp4 или ссылка YouTube, Rutube, VK Видео. Пусто — кнопка запуска выключена', 'default' => '/assets/video/promo-v1/index.m3u8'],
             'video_cover' => [
                 'label' => 'Видео: обложка',
                 'type' => 'image',
@@ -69,10 +69,10 @@ return [
                 'ratio' => 16 / 9,
                 'default' => ['src' => '/assets/img/intro-cover-portrait', 'w' => [480, 768, 1280], 'ext' => 'jpg', 'width' => 1280, 'height' => 720],
             ],
-            'video_label' => ['label' => 'Видео: подпись', 'type' => 'text', 'optional' => true, 'default' => 'Вступление'],
+            'video_label' => ['label' => 'Видео: подпись', 'type' => 'text', 'optional' => true, 'default' => 'Презентация автора'],
             'video_author' => ['label' => 'Видео: имя автора', 'type' => 'text', 'default' => 'Дмитренко Алексей Петрович'],
             'video_badge' => ['label' => 'Видео: метка', 'type' => 'text', 'optional' => true, 'default' => 'Чем полезен гид'],
-            'video_duration' => ['label' => 'Видео: длительность', 'type' => 'text', 'optional' => true, 'hint' => 'Описание кнопки видео для скринридеров, например «12 мин».', 'default' => '3:28'],
+            'video_duration' => ['label' => 'Видео: длительность', 'type' => 'text', 'optional' => true, 'hint' => 'Описание кнопки видео для скринридеров, например «12 мин».', 'default' => '4:03'],
         ],
     ],
     'about' => [
@@ -257,6 +257,14 @@ return [
         'group' => 'price',
         'fields' => [
             'amount' => ['label' => 'Цена, ₽', 'type' => 'money', 'hint' => 'Например 5000 или 5 000, без копеек. Эта цена сразу появится на сайте (карточка доступа, окно в программе, кнопка «Оплатить») и именно её ЮKassa спишет с покупателя. Уже созданные заказы остаются по старой цене', 'default' => '5000'],
+        ],
+    ],
+    'promo' => [
+        'title' => 'Промокоды врачей',
+        'group' => 'price',
+        'fields' => [
+            'discount' => ['label' => 'Скидка по промокоду, ₽', 'type' => 'money', 'hint' => 'С промокодом с визитки покупатель платит цену минус скидку — эту сумму спишет ЮKassa и покажет чек. У цены на сайте — «Скидка по промокоду 1 000 ₽». Скидка должна быть меньше цены', 'default' => '1000'],
+            'bonus' => ['label' => 'Бонус врачу за оплату по его промокоду, ₽', 'type' => 'money', 'hint' => 'Начисляется врачу за каждую оплату по его промокоду (вкладка «Врачи»). Новая сумма — только для новых оплат: начисленное раньше не пересчитывается', 'default' => '1500'],
         ],
     ],
     'faq' => [

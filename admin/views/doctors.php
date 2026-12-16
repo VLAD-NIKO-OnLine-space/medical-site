@@ -1,6 +1,7 @@
 <?php
 /* вкладка «Врачи»: выпуск комплектов кодов для типографии и данные врачей; у каждого комплекта своя форма */
 $kits = doctor_kits();
+$sales = doctor_sales();
 $free = count(array_filter($kits, fn($k) => doctor_status($k) === 'свободен'));
 $qrHref = fn(int $from, int $to, string $kind) => ADMIN_URL . "vrachi/?$kind=1&from=$from&to=$to";
 ?>
@@ -56,6 +57,10 @@ $qrHref = fn(int $from, int $to, string $kind) => ADMIN_URL . "vrachi/?$kind=1&f
 <p class="buyer__name"><strong>№ <?= (int) $k['id'] ?><?= $k['name'] !== '' ? ' · ' . e($k['name']) : '' ?></strong> <span class="buyer__status<?= $status === 'свободен' ? ' buyer__status--free' : '' ?>"><?= e($status) ?></span></p>
 <p class="kit__date">Выпущен <?= date('d.m.Y', (int) $k['created_at']) ?></p>
 </div>
+<?php $sold = $sales[(int) $k['id']] ?? ['sales' => 0, 'bonus' => 0]; ?>
+<p class="kit__sales<?= $sold['sales'] ? '' : ' kit__sales--none' ?>"><?= $sold['sales']
+    ? 'Оплат по промокоду: <strong>' . $sold['sales'] . '</strong> · начислено бонусов: <strong>' . e(rub($sold['bonus'])) . '</strong>'
+    : 'Оплат по промокоду пока нет' ?></p>
 <div class="kit__codes">
 <?php foreach (['doctor' => ['Код врача', 'визитка врача · бесплатный доступ', $k['access_code'], 'vrach'], 'patient' => ['Промокод', 'визитки пациенток · скидка', $k['promo_code'], 'promokod']] as $kind => [$label, $hint, $code, $file]): ?>
 <div class="kit__ticket kit__ticket--<?= $kind ?>" data-qr-box>

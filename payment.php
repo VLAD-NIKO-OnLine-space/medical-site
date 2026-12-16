@@ -79,6 +79,19 @@ function payment_db(): PDO
         $db->exec('CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, name TEXT NOT NULL, amount INTEGER NOT NULL, payment_id TEXT UNIQUE, status TEXT NOT NULL, created_at INTEGER NOT NULL, paid_at INTEGER, client_id INTEGER, new_client INTEGER NOT NULL DEFAULT 0, mailed INTEGER NOT NULL DEFAULT 0, browser_hash TEXT NOT NULL, ip TEXT NOT NULL)');
         $db->exec('CREATE TABLE IF NOT EXISTS password_tokens (token_hash TEXT PRIMARY KEY, client_id INTEGER NOT NULL, expires INTEGER NOT NULL)');
         $db->exec('CREATE TABLE IF NOT EXISTS password_requests (ip TEXT NOT NULL, email TEXT NOT NULL, at INTEGER NOT NULL)');
+        // промокод врача: amount — уже со скидкой; discount и bonus — суммы на момент заказа (смена настроек их не трогает)
+        $have = array_column($db->query('PRAGMA table_info(orders)')->fetchAll(), 'name');
+        foreach (['promo_code' => 'TEXT', 'doctor_id' => 'INTEGER', 'discount' => 'INTEGER NOT NULL DEFAULT 0', 'bonus' => 'INTEGER NOT NULL DEFAULT 0'] as $col => $type) {
+            if (!in_array($col, $have, true)) {
+                try {
+                    $db->exec("ALTER TABLE orders ADD COLUMN $col $type");
+                } catch (PDOException $e) { // первые запросы после выкладки: соседний процесс мог добавить колонку раньше
+                    if (!str_contains($e->getMessage(), 'duplicate column')) {
+                        throw $e;
+                    }
+                }
+            }
+        }
         $ready = true;
     }
     return $db;
@@ -124,7 +137,8 @@ function cut128(string $s): string
 /** Форма оплаты: при успехе — редирект на страницу ЮKassa, иначе [ошибка, введённые значения]. */
 function payment_submit(array $post): array
 {
-    $form = ['email' => clean_text($post['email'] ?? '', 254, false) ?? '', 'name' => clean_text($post['name'] ?? '', 60, false) ?? ''];
+    $form = ['email' => clean_text($post['email'] ?? '', 254, false) ?? '', 'name' => clean_text($post['name'] ?? '', 60, false) ?? '',
+        'promo' => preg_replace('/\D+/', '', is_string($post['promo'] ?? null) ? substr($post['promo'], 0, 20) : '')];
     if (!same_origin()) {
         return ['Обновите страницу и попробуйте ещё раз.', $form];
     }
@@ -147,14 +161,25 @@ function payment_submit(array $post): array
     if ($q->fetchColumn() >= ORDER_LIMIT) {
         return ['Слишком много попыток оплаты. Попробуйте через час.', $form];
     }
+    $kit = null;
+    // промокоды выключены (promo_enabled) — поля нет, пришедшее со старой страницы игнорируем
+    if ($form['promo'] !== '' && promo_enabled()) {
+        [$kit, $promoError] = promo_check($form['promo'], $ip);
+        if ($promoError !== null) {
+            return [$promoError, ['promo_bad' => true] + $form];
+        }
+        promo_remember($form['promo']);
+    }
     $browser = $_COOKIE['bo_order'] ?? '';
     if (!is_string($browser) || !preg_match('/^[0-9a-f]{64}$/D', $browser)) {
         $browser = bin2hex(random_bytes(32));
     }
-    $amount = payment_amount();
+    $discount = $kit ? promo_discount() : 0;
+    $amount = payment_amount() - $discount;
     // согласия проверены выше: заказ без трёх отметок не создаётся (п. 1.2 оферты)
-    $db->prepare('INSERT INTO orders (email, name, amount, status, created_at, browser_hash, ip) VALUES (?, ?, ?, \'new\', ?, ?, ?)')
-        ->execute([$form['email'], $form['name'], $amount, time(), hash('sha256', $browser), $ip]);
+    $db->prepare('INSERT INTO orders (email, name, amount, status, created_at, browser_hash, ip, promo_code, doctor_id, discount, bonus) VALUES (?, ?, ?, \'new\', ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$form['email'], $form['name'], $amount, time(), hash('sha256', $browser), $ip,
+            $kit ? $kit['promo_code'] : null, $kit ? (int) $kit['id'] : null, $discount, $kit ? promo_bonus() : 0]);
     $id = (int) $db->lastInsertId();
     $c = payment_config();
     $money = ['value' => $amount . '.00', 'currency' => 'RUB'];
@@ -399,6 +424,7 @@ function sale_notify(array $order, bool $new, bool $mailed): void
     $body = "Новая оплата доступа к видеогиду.\n\n"
         . "Заказ: №{$order['id']}\n"
         . "Сумма: $amount" . (payment_test_mode() ? ' (тестовый магазин, деньги ненастоящие)' : '') . "\n"
+        . (($order['promo_code'] ?? null) !== null ? "Промокод: {$order['promo_code']} — комплект №{$order['doctor_id']}, скидка {$order['discount']} ₽, бонус врачу {$order['bonus']} ₽\n" : '')
         . "Покупатель: {$order['email']}" . ($order['name'] !== '' ? " ({$order['name']})" : '') . "\n"
         . 'Аккаунт: ' . ($new ? 'новый, логин и пароль отправлены покупателю' : 'уже был, пароль не менялся') . "\n"
         . 'Письмо покупателю: ' . ($mailed ? 'ушло' : 'НЕ УШЛО — выдайте пароль в админке, вкладка «Покупатели»') . "\n"

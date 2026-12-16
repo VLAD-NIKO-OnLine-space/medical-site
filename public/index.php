@@ -53,6 +53,11 @@ if ($url === '/admin' || str_starts_with($url, '/admin/')) {
     exit;
 }
 
+// QR с визитки для пациенток: /?s=промокод → запомнить промокод и открыть обычную главную
+if ($url === '/' && isset($_GET['s'])) {
+    promo_from_link('/');
+}
+
 $pages = pages();
 if (isset($pages[$url])) {
     exit(render($pages[$url], $url));
