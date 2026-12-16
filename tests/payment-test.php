@@ -303,7 +303,7 @@ foreach (['/konfidencialnost/' => 'политика', '/soglasie-na-obrabotku-da
 }
 check(substr_count(http('GET', '/konfidencialnost/')[2], 'mailto:bestoncolog@mail.ru') >= 2, 'политика: bestoncolog@mail.ru в п. 8.2 и в данных оператора');
 check(str_contains(http('GET', '/soglasie-na-obrabotku-dannyh/')[2], 'mailto:bestoncolog@mail.ru'), 'согласие на ПДн: отзыв — на bestoncolog@mail.ru');
-check(str_contains($offer, 'редакция от 7 декабря 2026 г.'), 'оферта: новая редакция 7 декабря');
+check(str_contains($offer, 'редакция от 16 декабря 2026 г.') && !str_contains($offer, '6,5') && preg_match_all('/фактически удержанн(?:ую|ой) Платёжным сервисом с этого платежа/u', $offer) === 2, 'оферта: редакция 16 декабря, в п. 11.3 и 11.7 — фактически удержанная комиссия вместо 6,5%');
 $r = http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => $mailPassword]);
 check($r[0] === 303 && location($r) === '/kabinet/' && isset($r[3]['bo_auth']), 'вход по логину и паролю из письма');
 check(webhook('pay-1') === 200 && (int) $q('SELECT COUNT(*) n FROM clients')[0]['n'] === $clientsBefore + 1 && count(mails()) === 1 && count(mails(true)) === 1, 'повторный вебхук: ни второго клиента, ни второго письма — ни покупателю, ни владельцу');
