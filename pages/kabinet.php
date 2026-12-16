@@ -64,6 +64,9 @@ $page['description'] = 'Личный кабинет зрителя видеог�
 <span class="cabinet__app-icon"><?= icon('arrow-down-to-line', '', 22) ?></span>
 <p class="cabinet__app-text"><strong>Видеогид на экране телефона</strong> <?= e(typo('В Safari: «Поделиться» внизу экрана → «На экран „Домой“».')) ?></p>
 </div>
+<?php if ($doctor): ?>
+<?php require __DIR__ . '/../templates/doctor-earnings.php'; ?>
+<?php endif; ?>
 <?php if ($chapters): ?>
 <h2 class="cabinet__subtitle" id="kabinet-chapters">Главы видеогида</h2>
 <ol class="cabinet__chapters">

@@ -463,3 +463,27 @@ function doctor_new_access_code(int $kitId): ?string
     $db->commit();
     return $code;
 }
+
+// ---------- Кабинет врача: свои начисления ----------
+// Врач видит только суммы и даты: ни почт, ни имён пациенток — только «оплата по вашему промокоду».
+
+/** Операции врача для кабинета, новые сверху: оплата (+бонус), возврат (−бонус), перевод (−сумма). */
+function doctor_history(int $kitId, int $limit = 50): array
+{
+    payment_db();
+    $db = doctor_db();
+    $items = [];
+    $q = $db->prepare('SELECT paid_at, refunded_at, bonus FROM orders WHERE doctor_id = ? AND status = \'succeeded\'');
+    $q->execute([$kitId]);
+    foreach ($q as $o) {
+        $items[] = ['at' => (int) $o['paid_at'], 'kind' => 'sale', 'amount' => (int) $o['bonus']];
+        if ($o['refunded_at'] !== null) {
+            $items[] = ['at' => (int) $o['refunded_at'], 'kind' => 'refund', 'amount' => -(int) $o['bonus']];
+        }
+    }
+    foreach (doctor_payouts($kitId) as $p) {
+        $items[] = ['at' => strtotime($p['paid_on'] . ' 12:00'), 'kind' => 'payout', 'amount' => -(int) $p['amount']];
+    }
+    usort($items, fn($a, $b) => $b['at'] <=> $a['at']);
+    return array_slice($items, 0, $limit);
+}

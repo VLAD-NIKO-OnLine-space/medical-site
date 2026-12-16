@@ -763,6 +763,27 @@ $db->exec('DELETE FROM promo_attempts');
 check($q('SELECT ended_at FROM doctors WHERE id = 8')[0]['ended_at'] === null && !str_contains($buyPromo('again@test.ru', $k8['promo_code'])[2], 'Такого промокода нет'), 'возобновили — промокод снова действует');
 $db->exec('DELETE FROM promo_attempts');
 
+echo "22. Кабинет врача: свои начисления\n";
+// врач комплекта №8 активирует код и видит баланс: 6 000 начислено, 5 000 переведено, 1 000 к выплате (депо после возврата)
+$k8 = $q('SELECT * FROM doctors WHERE id = 8')[0];
+$r = $activate($k8['access_code'], 'doc8@test.ru');
+$doc8 = $r[3]['bo_auth'] ?? '';
+$cab = http('GET', '/kabinet/', [], ['bo_auth' => $doc8])[2];
+$plainCab = str_replace("\u{A0}", ' ', $cab);
+check($doc8 !== '' && str_contains($cab, 'Ваши начисления') && str_contains($cab, '<span class="earnings__code-value">' . $k8['promo_code'] . '</span>'), 'кабинет врача: блок «Ваши начисления» и его промокод');
+check(str_contains($plainCab, 'Начислено всего</dt><dd>6 000 ₽') && str_contains($plainCab, 'Переведено вам</dt><dd>5 000 ₽') && str_contains($plainCab, 'Оплат по промокоду</dt><dd>4<'), 'цифры совпадают с админкой: 4 оплаты, начислено 6 000, переведено 5 000');
+check(substr_count($cab, 'earnings__op--sale') === 6 && substr_count($cab, 'earnings__op--refund') === 2 && substr_count($cab, 'earnings__op--payout') === 1, 'история: 6 оплат, 2 возврата, 1 перевод');
+check(!preg_match('/pat\d@test\.ru|Пациентка|@test\.ru(?!.*doc8)/', preg_replace('/doc8@test\.ru/', '', $cab)), 'в кабинете врача нет почт и имён пациенток');
+check(str_contains($plainCab, 'До перевода осталось 8 000 ₽') && str_contains($plainCab, '≈ 6 оплат по промокоду'), 'прогресс: до перевода 8 000 ₽ ≈ 6 оплат (депо 4 000 + порог 5 000 − остаток 1 000)');
+check(!str_contains(http('GET', '/kabinet/', [], ['bo_auth' => $annaNow])[2], 'Ваши начисления'), 'у покупателя блока начислений нет');
+check(str_contains(http('GET', '/vrach/', [], ['bo_auth' => $doc8])[1], 'Location: /kabinet/'), 'QR визитки врача у вошедшего врача ведёт в кабинет с начислениями');
+// у врача без оплат — пояснение, без истории
+$k6 = $q('SELECT * FROM doctors WHERE id = 6')[0];
+$doc6Login = http('POST', '/vhod/', ['login' => 'doc@test.ru', 'password' => $docPass], [], $origin);
+$doc6 = $doc6Login[3]['bo_auth'] ?? '';
+$cab6 = http('GET', '/kabinet/', [], ['bo_auth' => $doc6])[2];
+check($doc6 !== '' && str_contains(str_replace("\u{A0}", ' ', $cab6), 'Оплат по вашему промокоду пока нет') && !str_contains($cab6, 'earnings__history'), 'врач без оплат: пояснение, истории нет');
+
 check(!preg_match('/(Fatal|Warning|Deprecated)/', (string) file_get_contents("$dir/site.log")), 'в логе сайта нет ошибок PHP');
 echo $failed ? "\nПРОВАЛЕНО: $failed\nЛоги: $dir\n" : "\nВсё прошло. Временная папка: $dir\n";
 exit($failed ? 1 : 0);
