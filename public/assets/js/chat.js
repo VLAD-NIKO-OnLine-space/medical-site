@@ -4,9 +4,11 @@ const modal = document.querySelector("[data-chat-modal]");
 
 if (modal) {
   const list = modal.querySelector("[data-chat-list]");
-  const form = modal.querySelector("[data-chat-form]");
-  const input = form.querySelector("textarea");
-  const send = form.querySelector("button");
+  // у врача формы нет — окно только для чтения; заглушка, чтобы остальной код не ветвился
+  const form = modal.querySelector("[data-chat-form]") ?? document.createElement("form");
+  const input = form.querySelector("textarea") ?? document.createElement("textarea");
+  const send = form.querySelector("button") ?? document.createElement("button");
+  const readonly = !modal.querySelector("[data-chat-form]");
   const error = modal.querySelector("[data-chat-error]");
   const chapterEl = modal.querySelector("[data-chat-chapter]");
   const auth = modal.querySelector("[data-chat-auth]");
@@ -50,7 +52,9 @@ if (modal) {
 </article>`,
           )
           .join("")
-      : '<p class="chat-modal__empty">Пока никто не написал. Поделитесь опытом первым — вашим советом могут воспользоваться другие.</p>';
+      : readonly
+        ? '<p class="chat-modal__empty">Пока никто не написал.</p>'
+        : '<p class="chat-modal__empty">Пока никто не написал. Поделитесь опытом первым — вашим советом могут воспользоваться другие.</p>';
     if (lastId === -1 || nearBottom) list.scrollTop = list.scrollHeight;
     lastId = newest;
   };
@@ -81,7 +85,7 @@ if (modal) {
     lastId = -1;
     list.innerHTML = '<p class="chat-modal__empty">Загружаем сообщения…</p>';
     showError();
-    form.hidden = false;
+    form.hidden = readonly;
     auth.hidden = true;
     list.hidden = false;
     syncSend();

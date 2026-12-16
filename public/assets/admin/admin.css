@@ -1216,3 +1216,35 @@ a.admin-btn {
 .kit__sales--none {
   color: var(--muted);
 }
+
+/* комплект с активированным кодом врача: почта, занятые устройства, сброс */
+.kit__access {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(44, 179, 176, 0.1);
+}
+
+.kit__access-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.kit__access-text svg {
+  color: var(--accent-dark);
+}
+
+.kit__ticket-body form {
+  margin: 4px 0 0;
+}
+
+a.buyer__status {
+  text-decoration: none;
+}

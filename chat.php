@@ -80,10 +80,16 @@ function chat_endpoint(): void
         http_response_code(404);
         exit(json_encode(['ok' => false, 'error' => 'Такой главы нет.'], JSON_UNESCAPED_UNICODE));
     }
+    // врач только читает: его сообщение могут принять за консультацию (п. 8.5 оферты)
+    $readonly = doctor_of_client((int) $client['id']) !== null;
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!same_origin()) {
             http_response_code(403);
             exit;
+        }
+        if ($readonly) {
+            http_response_code(403);
+            exit(json_encode(['ok' => false, 'error' => 'У доступа врача обсуждения только для чтения.'], JSON_UNESCAPED_UNICODE));
         }
         $text = clean_text($_POST['text'] ?? '', CHAT_MAX, true);
         if ($text === null || $text === '') {
@@ -104,7 +110,7 @@ function chat_endpoint(): void
         }
         $db->prepare('INSERT INTO chat_messages (chapter, client_id, title, text, created_at) VALUES (?, ?, ?, ?, ?)')->execute([$chapter, $client['id'], $title, $text, time()]);
     }
-    exit(json_encode(['ok' => true, 'messages' => chat_messages($chapter, (int) $client['id'])], JSON_UNESCAPED_UNICODE));
+    exit(json_encode(['ok' => true, 'readonly' => $readonly, 'messages' => chat_messages($chapter, (int) $client['id'])], JSON_UNESCAPED_UNICODE));
 }
 
 /** Для админки: последние сообщения всех глав. */

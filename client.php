@@ -82,6 +82,10 @@ function client_login(string $login, string $password): ?string
     }
     $db->prepare('DELETE FROM client_attempts WHERE ip = ?')->execute([$ip]);
     $db->prepare('DELETE FROM client_tokens WHERE expires < ?')->execute([time()]);
+    // врач — не больше DOCTOR_DEVICES входов сразу (doctors.php); ponytail: два входа в одну секунду могут дать +1 устройство
+    if (!doctor_device_free((int) $client['id'])) {
+        return DOCTOR_DEVICES_ERROR;
+    }
     $token = bin2hex(random_bytes(32));
     $expires = time() + CLIENT_REMEMBER;
     // Пароль мог измениться, пока запрос проверял предыдущий хеш.

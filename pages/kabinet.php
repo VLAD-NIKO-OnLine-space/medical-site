@@ -9,6 +9,7 @@ if (!$me) {
     exit;
 }
 $access = client_has_access($me);
+$doctor = doctor_of_client((int) $me['id']); // доступ по коду врача: бесплатный, до 3 устройств, обсуждения — чтение
 $p = content('program');
 $chapters = $p['chapters'];
 $support = content('footer')['email'];
@@ -28,7 +29,10 @@ $page['description'] = 'Личный кабинет зрителя видеог�
 <span class="cabinet__status-icon"><?= icon($access ? 'badge-check' : 'lock', '', 24) ?></span>
 <div>
 <?php if ($access): ?>
-<p class="cabinet__status-title">Доступ открыт</p>
+<p class="cabinet__status-title"><?= $doctor ? 'Доступ врача' : 'Доступ открыт' ?></p>
+<?php if ($doctor): ?>
+<p class="cabinet__status-text"><?= e(typo('Бессрочно, до ' . DOCTOR_DEVICES . ' устройств. Обсуждения — только чтение.')) ?></p>
+<?php endif; ?>
 <?php if (!$chapters): ?>
 <p class="cabinet__status-text">Главы появятся здесь.</p>
 <?php endif; ?>
@@ -44,7 +48,7 @@ $page['description'] = 'Личный кабинет зрителя видеог�
 <a class="cabinet__status-action" href="mailto:<?= e($support) ?>">Написать в поддержку<?= icon('arrow-right', '', 18) ?></a>
 <?php endif; ?>
 </div>
-<?php if ($access): ?>
+<?php if ($access && !$doctor): ?>
 <button class="cabinet__shortcut" type="button" data-review-open aria-haspopup="dialog">
 <span class="cabinet__shortcut-icon"><?= icon('message-square-plus', '', 18) ?></span>Оставить отзыв
 </button>
@@ -119,6 +123,8 @@ $portrait = match ($i + 1) {
 </div>
 <?php if ($access): ?>
 <?php require __DIR__ . '/../templates/chat-modal.php'; ?>
+<?php if (!$doctor): ?>
 <?php require __DIR__ . '/../templates/review-modal.php'; ?>
+<?php endif; ?>
 <?php endif; ?>
 </section>

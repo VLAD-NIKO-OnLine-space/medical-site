@@ -61,6 +61,18 @@ $qrHref = fn(int $from, int $to, string $kind) => ADMIN_URL . "vrachi/?$kind=1&f
 <p class="kit__sales<?= $sold['sales'] ? '' : ' kit__sales--none' ?>"><?= $sold['sales']
     ? 'Оплат по промокоду: <strong>' . $sold['sales'] . '</strong> · начислено бонусов: <strong>' . e(rub($sold['bonus'])) . '</strong>'
     : 'Оплат по промокоду пока нет' ?></p>
+<?php if ($k['client_id'] !== null): ?>
+<?php $acc = client_by_id((int) $k['client_id']); $devices = doctor_devices((int) $k['client_id']); ?>
+<div class="kit__access">
+<p class="kit__access-text"><?= icon('badge-check', '', 18) ?>Доступ врача: <strong><?= e($acc['login'] ?? '—') ?></strong> · устройств <strong><?= $devices ?> из <?= DOCTOR_DEVICES ?></strong></p>
+<form method="post" action="<?= ADMIN_URL ?>vrachi/">
+<input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+<input type="hidden" name="action" value="doctor_devices">
+<input type="hidden" name="id" value="<?= (int) $k['id'] ?>">
+<button class="admin-btn admin-btn--ghost" type="submit"<?= $devices ? '' : ' disabled' ?> data-confirm="Сбросить устройства врача <?= e($acc['login'] ?? '') ?>? Он выйдет со всех устройств и войдёт заново по почте и паролю."><?= icon('refresh-cw', '', 18) ?>Сбросить устройства</button>
+</form>
+</div>
+<?php endif; ?>
 <div class="kit__codes">
 <?php foreach (['doctor' => ['Код врача', 'визитка врача · бесплатный доступ', $k['access_code'], 'vrach'], 'patient' => ['Промокод', 'визитки пациенток · скидка', $k['promo_code'], 'promokod']] as $kind => [$label, $hint, $code, $file]): ?>
 <div class="kit__ticket kit__ticket--<?= $kind ?>" data-qr-box>
@@ -70,6 +82,15 @@ $qrHref = fn(int $from, int $to, string $kind) => ADMIN_URL . "vrachi/?$kind=1&f
 <p class="kit__code"><?= e($code) ?></p>
 <p class="kit__hint"><?= $hint ?></p>
 <button class="kit__save" type="button" data-qr-save><?= icon('arrow-down-to-line', '', 15) ?>SVG</button>
+<?php if ($kind === 'doctor'): ?>
+<?php /* визитку потеряли или код узнал посторонний: старый код перестаёт действовать, аккаунт врача остаётся */ ?>
+<form method="post" action="<?= ADMIN_URL ?>vrachi/">
+<input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+<input type="hidden" name="action" value="doctor_code">
+<input type="hidden" name="id" value="<?= (int) $k['id'] ?>">
+<button class="kit__save" type="submit" data-confirm="Выдать новый код врача для комплекта №<?= (int) $k['id'] ?>? Код <?= e($code) ?> перестанет действовать — понадобится новая визитка."><?= icon('refresh-cw', '', 15) ?>Новый код</button>
+</form>
+<?php endif; ?>
 </div>
 </div>
 <?php endforeach; ?>

@@ -26,7 +26,7 @@ copy_dir(__DIR__ . '/public', $dist);
 
 foreach (pages() as $url => $file) {
     // кабинету, оплате и паролю нужен PHP — в статике их нет
-    if (in_array($url, ['/kabinet/', '/oplata/', '/parol/'], true)) {
+    if (in_array($url, ['/kabinet/', '/oplata/', '/parol/', '/vrach/'], true)) {
         continue;
     }
     write($dist . $url . 'index.html', render($file, $url));

@@ -28,21 +28,27 @@ function doctor_code_ok(string $code): bool
     return count($steps) > 1 || !in_array($steps[0], [-1, 0, 1], true);
 }
 
-/** Выпустить $n комплектов. Возвращает [первый №, последний №] или null — свободных кодов не хватает. */
-function doctor_kits_create(int $n): ?array
+/** Свободные коды в случайном порядке (криптостойкий генератор: коды не угадать по соседним). Вызывать внутри транзакции. */
+function doctor_free_codes(PDO $db): array
 {
-    $db = doctor_db();
-    $db->beginTransaction();
     $used = [];
     foreach ($db->query('SELECT access_code, promo_code FROM doctors') as $row) {
         $used[$row['access_code']] = $used[$row['promo_code']] = true;
     }
     $pool = array_values(array_filter(array_map('strval', range(1000, 9999)), fn($c) => !isset($used[$c]) && doctor_code_ok($c)));
+    return (new Random\Randomizer())->shuffleArray($pool);
+}
+
+/** Выпустить $n комплектов. Возвращает [первый №, последний №] или null — свободных кодов не хватает. */
+function doctor_kits_create(int $n): ?array
+{
+    $db = doctor_db();
+    $db->beginTransaction();
+    $pool = doctor_free_codes($db);
     if (count($pool) < 2 * $n) {
         $db->rollBack();
         return null;
     }
-    $pool = (new Random\Randomizer())->shuffleArray($pool); // криптостойкий генератор: коды не угадать по соседним
     $insert = $db->prepare('INSERT INTO doctors (access_code, promo_code, created_at) VALUES (?, ?, ?)');
     $ids = [];
     for ($i = 0; $i < $n; $i++) {
@@ -137,23 +143,12 @@ function rub(int $amount): string
     return number_format($amount, 0, '', "\u{A0}") . "\u{A0}₽";
 }
 
-/** Действующий комплект по промокоду (сотрудничество не завершено) или null. Пробелы и прочее, кроме цифр, отбрасываются.
- * Включены ли промокоды (скидка в админке), здесь не проверяется — это решают promo_check() и promo_current(). */
-function promo_kit(string $code): ?array
+/** Поиск комплекта по коду с защитой от перебора: [комплект, null], [null, null] — нет такого, [null, PROMO_LIMIT_ERROR] — лимит.
+ * Неверные попытки — промокоды (форма, ссылка QR, cookie) и коды врача — считаются вместе по IP:
+ * после PROMO_FAIL_LIMIT за час отказ даже для верного. Сотрудничество завершено — комплекта нет. */
+function kit_lookup(string $column, string $code, string $ip): array
 {
-    $code = preg_replace('/\D+/', '', $code);
-    if (!preg_match('/^\d{4}$/D', $code)) {
-        return null;
-    }
-    $q = doctor_db()->prepare('SELECT * FROM doctors WHERE promo_code = ? AND ended_at IS NULL');
-    $q->execute([$code]);
-    return $q->fetch() ?: null;
-}
-
-/** Поиск промокода с защитой от перебора: [комплект, null] или [null, текст ошибки].
- * Неверные попытки считаются по IP — с формы, из ссылки QR и из cookie: после PROMO_FAIL_LIMIT за час отказ даже для верного. */
-function promo_lookup(string $code, string $ip): array
-{
+    assert(in_array($column, ['promo_code', 'access_code'], true));
     $db = doctor_db();
     $db->prepare('DELETE FROM promo_attempts WHERE at < ?')->execute([time() - 3600]);
     $q = $db->prepare('SELECT COUNT(*) FROM promo_attempts WHERE ip = ?');
@@ -161,12 +156,24 @@ function promo_lookup(string $code, string $ip): array
     if ($q->fetchColumn() >= PROMO_FAIL_LIMIT) {
         return [null, PROMO_LIMIT_ERROR];
     }
-    $kit = promo_kit($code);
+    $code = preg_replace('/\D+/', '', $code);
+    $kit = null;
+    if (preg_match('/^\d{4}$/D', $code)) {
+        $q = $db->prepare("SELECT * FROM doctors WHERE $column = ? AND ended_at IS NULL");
+        $q->execute([$code]);
+        $kit = $q->fetch() ?: null;
+    }
     if (!$kit) {
         $db->prepare('INSERT INTO promo_attempts (ip, at) VALUES (?, ?)')->execute([$ip, time()]);
-        return [null, 'Такого промокода нет. Проверьте цифры на визитке или оплатите без промокода.'];
     }
     return [$kit, null];
+}
+
+/** Промокод с защитой от перебора: [комплект, null] или [null, текст ошибки]. */
+function promo_lookup(string $code, string $ip): array
+{
+    [$kit, $error] = kit_lookup('promo_code', $code, $ip);
+    return $kit || $error ? [$kit, $error] : [null, 'Такого промокода нет. Проверьте цифры на визитке или оплатите без промокода.'];
 }
 
 /** Промокод с формы оплаты: то же, что promo_lookup(), но при выключенных промокодах (promo_enabled) — отказ без учёта попытки. */
@@ -230,4 +237,120 @@ function doctor_sales(): array
         $out[(int) $r['doctor_id']] = ['sales' => (int) $r['n'], 'bonus' => (int) $r['bonus']];
     }
     return $out;
+}
+
+// ---------- Код врача (код №1): бесплатный бессрочный доступ ----------
+// QR на визитке врача ведёт на /vrach/?k=код: врач вводит почту — создаётся аккаунт (логин — почта), пароль приходит письмом.
+// Код срабатывает один раз: потом врач входит на /vhod/ по почте и паролю, как покупатель. Потерял пароль — «Забыли пароль?».
+// Смотреть можно с DOCTOR_DEVICES устройств: устройство = вход (cookie bo_auth); на лишнем вход не пускает, сброс — в админке.
+// В «Обмене опытом» врач только читает: его слово могут принять за консультацию (п. 8.5 оферты).
+
+const DOCTOR_DEVICES = 3;
+const DOCTOR_DEVICES_ERROR = 'Доступ врача открыт не больше чем на ' . DOCTOR_DEVICES . ' устройствах, и они уже заняты. Выйдите из аккаунта на одном из них или напишите нам — сбросим устройства.';
+
+/** Комплект, к которому привязан аккаунт врача, или null — это обычный покупатель. */
+function doctor_of_client(int $clientId): ?array
+{
+    static $cache = [];
+    if (!array_key_exists($clientId, $cache)) {
+        $q = doctor_db()->prepare('SELECT * FROM doctors WHERE client_id = ?');
+        $q->execute([$clientId]);
+        $cache[$clientId] = $q->fetch() ?: null;
+    }
+    return $cache[$clientId];
+}
+
+/** Вошедший — врач (аккаунт по коду врача). */
+function current_doctor(): ?array
+{
+    $me = current_client();
+    return $me ? doctor_of_client((int) $me['id']) : null;
+}
+
+/** Сколько устройств сейчас занято: действующие входы. */
+function doctor_devices(int $clientId): int
+{
+    $q = client_db()->prepare('SELECT COUNT(*) FROM client_tokens WHERE client_id = ? AND expires > ?');
+    $q->execute([$clientId, time()]);
+    return (int) $q->fetchColumn();
+}
+
+/** Можно ли врачу войти ещё на одном устройстве. Для покупателей ограничения нет. */
+function doctor_device_free(int $clientId): bool
+{
+    return !doctor_of_client($clientId) || doctor_devices($clientId) < DOCTOR_DEVICES;
+}
+
+/** Сброс устройств из админки: все входы врача закрываются, войти заново можно на любых DOCTOR_DEVICES. */
+function doctor_reset_devices(int $kitId): bool
+{
+    $kit = doctor_kits($kitId, $kitId)[0] ?? null;
+    if (!$kit || $kit['client_id'] === null) {
+        return false;
+    }
+    $db = client_db();
+    $db->prepare('DELETE FROM client_tokens WHERE client_id = ?')->execute([$kit['client_id']]);
+    $db->prepare('DELETE FROM client_playbacks WHERE client_id = ?')->execute([$kit['client_id']]);
+    return true;
+}
+
+/** Активация кода врача: [null, пароль] — аккаунт создан, пароль надо показать/отправить; [ошибка, null] — нет.
+ * Почта уже занята покупателем — доступ у него и так есть, но аккаунт врача на эту почту не заводим: отдельная почта или поддержка. */
+function doctor_activate(string $code, string $email, string $name, string $ip): array
+{
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        return ['Укажите почту, например ivanova@mail.ru — на неё придёт пароль.', null];
+    }
+    [$kit, $error] = kit_lookup('access_code', $code, $ip);
+    if ($error) {
+        return [$error, null];
+    }
+    if (!$kit) {
+        return ['Такого кода нет. Проверьте 4 цифры на вашей визитке.', null];
+    }
+    if ($kit['client_id'] !== null) {
+        return ['Этот код уже активирован. Входите по почте и паролю из письма — на странице входа. Не помните пароль — «Забыли пароль?».', null];
+    }
+    $db = doctor_db();
+    $q = $db->prepare('SELECT 1 FROM clients WHERE login = ? OR (email <> \'\' AND email = ? COLLATE NOCASE)');
+    $q->execute([$email, $email]);
+    if ($q->fetchColumn()) {
+        return ['На эту почту уже есть аккаунт BestOncolog. Укажите другую почту или напишите нам — поможем.', null];
+    }
+    $password = readable_password();
+    $db->beginTransaction();
+    try {
+        $db->prepare('INSERT INTO clients (login, email, name, password_hash, access_until, created_at) VALUES (?, ?, ?, ?, 0, ?)')
+            ->execute([$email, $email, $name !== '' ? $name : 'Врач', password_hash($password, PASSWORD_DEFAULT), time()]);
+        $clientId = (int) $db->lastInsertId();
+        // код мог активировать соседний запрос — привязываем, только если комплект ещё свободен
+        $q = $db->prepare('UPDATE doctors SET client_id = ?, email = CASE WHEN email = \'\' THEN ? ELSE email END, name = CASE WHEN name = \'\' THEN ? ELSE name END WHERE id = ? AND client_id IS NULL AND ended_at IS NULL');
+        $q->execute([$clientId, $email, $name, $kit['id']]);
+        if ($q->rowCount() !== 1) {
+            $db->rollBack();
+            return ['Этот код уже активирован. Входите по почте и паролю из письма — на странице входа.', null];
+        }
+        $db->commit();
+    } catch (Throwable $e) {
+        $db->rollBack();
+        throw $e;
+    }
+    payment_log("код врача: комплект №{$kit['id']} активирован, клиент $clientId");
+    return [null, $password];
+}
+
+/** Новый код врача взамен потерянного или скомпрометированного: старый перестаёт действовать. Аккаунт врача остаётся. */
+function doctor_new_access_code(int $kitId): ?string
+{
+    $db = doctor_db();
+    $db->beginTransaction();
+    $code = doctor_free_codes($db)[0] ?? null;
+    $q = $db->prepare('UPDATE doctors SET access_code = ? WHERE id = ?');
+    $q->execute([$code, $kitId]);
+    if ($code === null || $q->rowCount() !== 1) {
+        $db->rollBack();
+        return null;
+    }
+    $db->commit();
+    return $code;
 }

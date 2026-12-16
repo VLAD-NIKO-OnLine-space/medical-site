@@ -267,31 +267,41 @@ function mail_login_address(): string
     return (parse_url(site()['domain'], PHP_URL_HOST) ?: 'bestoncolog.ru') . '/vhod';
 }
 
-/** Письмо с доступом: после оплаты ($password — новому клиенту, null — у клиента свой пароль) или ($reissue) с новым паролем из админки.
+/** Письмо с доступом. $kind: 'paid' — после оплаты ($password — новому клиенту, null — у клиента свой пароль),
+ * 'reissue' — новый пароль из админки, 'doctor' — активирован код врача (бесплатный доступ, без чека).
  * Ни одной ссылки на сайт — ни в тексте, ни в HTML: с ними Яндекс не принимает письмо. false — не ушло. */
-function access_mail(array $order, ?string $password, bool $reissue = false): bool
+function access_mail(array $order, ?string $password, string $kind = 'paid'): bool
 {
+    $reissue = $kind === 'reissue';
+    $doctor = $kind === 'doctor';
     $name = content('site')['name'];
     $support = content('footer')['email'];
     $address = mail_login_address();
     $body = 'Здравствуйте' . ($order['name'] !== '' ? ", {$order['name']}" : '') . "!\n\n"
-        . ($reissue
-            ? "Мы выдали вам новый пароль для входа в видеогид «{$name}». Прежний пароль больше не действует.\n\n"
-            : "Спасибо за покупку! Доступ к видеогиду «{$name}» открыт и действует бессрочно.\n\n")
+        . match ($kind) {
+            'reissue' => "Мы выдали вам новый пароль для входа в видеогид «{$name}». Прежний пароль больше не действует.\n\n",
+            'doctor' => "Ваш код врача активирован: доступ к видеогиду «{$name}» открыт и действует бессрочно. Смотреть можно с " . DOCTOR_DEVICES . " устройств.\n\n",
+            default => "Спасибо за покупку! Доступ к видеогиду «{$name}» открыт и действует бессрочно.\n\n",
+        }
         . ($password !== null
             ? "Данные для входа в личный кабинет:\n\nАдрес входа: $address\nЛогин: {$order['email']}\nПароль: $password\n\n"
                 . 'Сохраните это письмо. Сменить пароль можно на странице входа — «Забыли пароль?».'
             : "Входите в личный кабинет на странице $address — по почте {$order['email']} и своему паролю.\n\n"
                 . 'Если не помните пароль, нажмите «Забыли пароль?» на странице входа.')
-        . ($reissue ? '' : "\n\nКассовый чек придёт отдельным письмом от ЮKassa.")
+        . ($kind === 'paid' ? "\n\nКассовый чек придёт отдельным письмом от ЮKassa." : '')
         . ($support !== '' ? "\nЕсли что-то не получается, напишите нам: $support" : '') . "\n";
-    $subject = $reissue ? "Новый пароль для видеогида «{$name}»" : "Доступ к видеогиду «{$name}» открыт";
-    return smtp_send($order['email'], $subject, $body, payment_email_html($order, $password, $reissue));
+    $subject = match ($kind) {
+        'reissue' => "Новый пароль для видеогида «{$name}»",
+        'doctor' => "Доступ врача к видеогиду «{$name}»",
+        default => "Доступ к видеогиду «{$name}» открыт",
+    };
+    return smtp_send($order['email'], $subject, $body, payment_email_html($order, $password, $kind));
 }
 
 /** HTML-письмо покупателю: бренд, карточка доступа с адресом входа, логином и паролем. Без ссылок на сайт — см. access_mail(). */
-function payment_email_html(array $order, ?string $password, bool $reissue = false): string
+function payment_email_html(array $order, ?string $password, string $kind = 'paid'): string
 {
+    $reissue = $kind === 'reissue';
     $name = content('site')['name'];
     $support = content('footer')['email'];
     $address = e(mail_login_address());
@@ -310,12 +320,14 @@ function payment_email_html(array $order, ?string $password, bool $reissue = fal
     $nameEsc = e($name);
     $supportLine = $support !== '' ? ': <a href="mailto:' . e($support) . '" style="color:#127f80;">' . e($support) . '</a>' : '.';
     $preheader = $reissue ? 'Новый пароль для входа в кабинет — внутри письма.' : 'Доступ к видеогиду открыт — логин и пароль внутри письма.';
-    $chip = $reissue ? 'Новый пароль' : 'Доступ открыт';
-    $lead = $reissue
-        ? "Мы выдали вам новый пароль для входа в видеогид «{$nameEsc}». Прежний пароль больше не действует."
-        : "Спасибо за покупку! Доступ к видеогиду «{$nameEsc}» открыт и действует бессрочно.";
+    $chip = match ($kind) { 'reissue' => 'Новый пароль', 'doctor' => 'Доступ врача', default => 'Доступ открыт' };
+    $lead = match ($kind) {
+        'reissue' => "Мы выдали вам новый пароль для входа в видеогид «{$nameEsc}». Прежний пароль больше не действует.",
+        'doctor' => "Ваш код врача активирован: доступ к видеогиду «{$nameEsc}» открыт и действует бессрочно. Смотреть можно с " . DOCTOR_DEVICES . ' устройств.',
+        default => "Спасибо за покупку! Доступ к видеогиду «{$nameEsc}» открыт и действует бессрочно.",
+    };
     $keep = $password !== null ? '<p style="margin:0 0 10px;">Сохраните это письмо — данные понадобятся при каждом входе. Сменить пароль можно на странице входа — «Забыли пароль?».</p>' : '';
-    $receipt = $reissue ? '' : '<p style="margin:0;">Кассовый чек придёт отдельным письмом от ЮKassa.</p>';
+    $receipt = $kind === 'paid' ? '<p style="margin:0;">Кассовый чек придёт отдельным письмом от ЮKassa.</p>' : '';
     return <<<HTML
 <!DOCTYPE html>
 <html lang="ru">

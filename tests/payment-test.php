@@ -545,6 +545,76 @@ $r = http('GET', '/?s=' . $kit['promo_code']);
 check(!isset($r[3]['bo_promo']), 'перебор через ссылку QR тоже считается: после 10 неверных верный код не запоминается');
 $db->exec('DELETE FROM promo_attempts');
 
+echo "18. Код врача: бесплатный доступ, 3 устройства, обсуждения — чтение\n";
+$k6 = $q('SELECT * FROM doctors WHERE id = 6')[0];
+$origin = ['Origin: http://127.0.0.1:' . $sitePort];
+// у Анны к этому шагу свой пароль из админки (шаг 13) — войти заново
+$annaNow = http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => 'Anna-own-777'], [], $origin)[3]['bo_auth'] ?? '';
+$activate = fn(string $code, string $email, array $extra = []) => http('POST', '/vrach/', $extra + ['code' => $code, 'email' => $email, 'name' => 'Пётр Сергеевич', 'personal' => '1', 'website' => ''], [], $origin);
+$r = http('GET', '/vrach/?k=' . $k6['access_code']);
+check($r[0] === 200 && str_contains($r[2], 'value="' . $k6['access_code'] . '"') && str_contains($r[2], 'Доступ <span class="text-accent">для врача'), 'QR визитки врача: /vrach/?k=код — форма с подставленным кодом');
+check(!str_contains(http('GET', '/')[2], '/vrach/'), 'на сайте ссылок на страницу врача нет');
+$r = $activate($k6['access_code'], 'doc@test.ru', ['personal' => '']);
+check(str_contains($r[2], 'согласие на обработку') && !$q('SELECT 1 FROM clients WHERE login = ?', ['doc@test.ru']), 'без согласия на ПДн — отказ');
+$r = $activate('9997', 'doc@test.ru');
+check(str_contains($r[2], 'Такого кода нет') && !$q('SELECT 1 FROM clients WHERE login = ?', ['doc@test.ru']), 'неверный код врача — отказ');
+$r = $activate($k6['promo_code'], 'doc@test.ru');
+check(str_contains($r[2], 'Такого кода нет'), 'промокод пациенток как код врача не работает');
+$r = $activate($k6['access_code'], 'anna@test.ru');
+check(str_contains($r[2], 'уже есть аккаунт') && $q('SELECT client_id FROM doctors WHERE id = 6')[0]['client_id'] === null, 'почта покупателя — отказ, код не потрачен');
+$mailsBefore = count(mails());
+$r = $activate($k6['access_code'], 'doc@test.ru');
+$docAuth1 = $r[3]['bo_auth'] ?? '';
+$doc = $q('SELECT * FROM clients WHERE login = ?', ['doc@test.ru'])[0] ?? [];
+$k6 = $q('SELECT * FROM doctors WHERE id = 6')[0];
+preg_match('~<code>([a-km-zA-HJ-NP-Z2-9]{10})</code>~', $r[2], $pm);
+$docPass = $pm[1] ?? '';
+check($doc && (int) $doc['access_until'] === 0 && (int) $k6['client_id'] === (int) $doc['id'] && $doc['name'] === 'Пётр Сергеевич' && doctor_status($k6) === 'доступ активирован', 'код активирован: аккаунт врача с бессрочным доступом привязан к комплекту №6');
+check($docAuth1 !== '' && str_contains($r[2], 'Доступ <span class="text-accent">открыт') && $docPass !== '' && password_verify($docPass, $doc['password_hash']), 'на экране — логин и пароль, это устройство уже вошло');
+$dm = array_slice(mails(), $mailsBefore);
+check(count($dm) === 1 && $dm[0]['to'] === 'doc@test.ru' && str_contains($dm[0]['text'], 'код врача активирован') && str_contains($dm[0]['text'], "Пароль: $docPass") && !str_contains($dm[0]['text'], 'чек') && !site_links($dm[0]['html'] ?? ''), 'письмо врачу: «код врача активирован», пароль, без чека и ссылок');
+check(str_contains($dm[0]['html'] ?? '', 'Доступ врача'), 'HTML-письмо врачу с плашкой «Доступ врача»');
+check($k6['email'] === 'doc@test.ru' && $k6['name'] === 'Пётр Сергеевич', 'пустые графы комплекта заполнились почтой и именем врача');
+$r = $activate($k6['access_code'], 'doc2@test.ru');
+check(str_contains($r[2], 'уже активирован') && !$q('SELECT 1 FROM clients WHERE login = ?', ['doc2@test.ru']), 'код срабатывает один раз');
+$cab = http('GET', '/kabinet/', [], ['bo_auth' => $docAuth1])[2];
+check(str_contains($cab, 'Доступ врача') && str_contains(str_replace("\u{A0}", ' ', $cab), 'до 3 устройств') && !str_contains($cab, 'data-review-open') && str_contains($cab, 'chat-modal__readonly') && !str_contains($cab, 'data-chat-form'), 'кабинет врача: «Доступ врача», без «Оставить отзыв», обсуждения без формы');
+$chatGet = http('GET', '/chat/?ch=2', [], ['bo_auth' => $docAuth1]);
+$chatPost = http('POST', '/chat/', ['ch' => '2', 'text' => 'Совет врача'], ['bo_auth' => $docAuth1], $origin);
+check($chatGet[0] === 200 && str_contains($chatGet[2], '"readonly":true') && $chatPost[0] === 403 && !$q('SELECT 1 FROM chat_messages WHERE text = ?', ['Совет врача']), 'врач читает обсуждения, написать не может (403, сообщения нет)');
+check(http('POST', '/chat/', ['ch' => '2', 'text' => 'Совет покупателя'], ['bo_auth' => $annaNow], $origin)[0] === 200, 'покупатель по-прежнему пишет в обсуждения');
+check(str_contains(http('GET', '/vrach/', [], ['bo_auth' => $docAuth1])[1], 'Location: /kabinet/'), 'вошедшего врача /vrach/ отправляет в кабинет');
+// устройства: 1-е — после активации, 2-е и 3-е — вход, 4-е — отказ
+$login = fn() => http('POST', '/vhod/', ['login' => 'doc@test.ru', 'password' => $docPass], [], $origin);
+$d2 = $login();
+$d3 = $login();
+$d4 = $login();
+check(isset($d2[3]['bo_auth'], $d3[3]['bo_auth']) && !isset($d4[3]['bo_auth']) && str_contains($d4[2], 'не больше чем на 3 устройствах'), 'врач: вход на 2-м и 3-м устройстве, на 4-м — отказ с объяснением');
+http('POST', '/vyhod/', [], ['bo_auth' => $d3[3]['bo_auth']], $origin);
+check(isset($login()[3]['bo_auth']), 'вышел на одном устройстве — можно войти на другом');
+for ($i = 0; $i < 4; $i++) {
+    $r = http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => 'Anna-own-777'], [], $origin);
+}
+check(isset($r[3]['bo_auth']), 'у покупателя лимита устройств нет');
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+check(str_contains($page, 'Доступ врача: <strong>doc@test.ru</strong> · устройств <strong>3 из 3</strong>'), 'админка «Врачи»: почта врача и занятые устройства 3 из 3');
+check(str_contains(http('GET', '/admin/pokupateli/', [], $adm)[2], 'врач · комплект №6'), '«Покупатели»: врач помечен и ведёт к своему комплекту');
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_devices', 'id' => '6'], $adm);
+check(!$q('SELECT 1 FROM client_tokens WHERE client_id = ?', [$doc['id']]) && http('GET', '/kabinet/', [], ['bo_auth' => $docAuth1])[0] === 303 && isset($login()[3]['bo_auth']), 'сброс устройств: врач вышел везде и снова входит');
+$oldCode = $k6['access_code'];
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_code', 'id' => '6'], $adm);
+$k6 = $q('SELECT * FROM doctors WHERE id = 6')[0];
+check($k6['access_code'] !== $oldCode && preg_match('/^[1-9]\d{3}$/D', $k6['access_code']) && (int) $k6['client_id'] === (int) $doc['id'] && count(array_unique(array_merge(array_column($q('SELECT access_code FROM doctors'), 'access_code'), array_column($q('SELECT promo_code FROM doctors'), 'promo_code')))) === 2 * count($q('SELECT id FROM doctors')), 'новый код врача: старый заменён, аккаунт на месте, коды не совпадают ни с одним');
+check(str_contains($activate($oldCode, 'doc3@test.ru')[2], 'Такого кода нет'), 'старый код врача больше не действует');
+// перебор кодов врача — в общем лимите с промокодами
+$db->exec('DELETE FROM promo_attempts');
+for ($i = 0; $i < 10; $i++) {
+    $activate((string) (4000 + $i), 'brute@test.ru');
+}
+$k7 = $q('SELECT * FROM doctors WHERE id = 7')[0];
+check(str_contains($activate($k7['access_code'], 'brute@test.ru')[2], 'Слишком много попыток') && $q('SELECT client_id FROM doctors WHERE id = 7')[0]['client_id'] === null, 'перебор кодов врача: после 10 неверных за час — отказ даже верному');
+$db->exec('DELETE FROM promo_attempts');
+
 check(!preg_match('/(Fatal|Warning|Deprecated)/', (string) file_get_contents("$dir/site.log")), 'в логе сайта нет ошибок PHP');
 echo $failed ? "\nПРОВАЛЕНО: $failed\nЛоги: $dir\n" : "\nВсё прошло. Временная папка: $dir\n";
 exit($failed ? 1 : 0);

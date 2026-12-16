@@ -26,11 +26,12 @@ $statuses = ['succeeded' => 'оплачен', 'pending' => 'ждёт оплат�
 <?php $open = client_has_access($cl); ?>
 <article class="buyer" data-buyer="<?= e($cl['name'] . ' ' . $cl['login'] . ' ' . $cl['email']) ?>">
 <div class="buyer__main">
-<p class="buyer__name"><strong><?= e($cl['name']) ?></strong> <span class="buyer__status<?= $open ? '' : ' buyer__status--off' ?>"><?= $open ? 'доступ открыт' : 'доступ закрыт' ?></span></p>
+<?php $kitOf = doctor_of_client((int) $cl['id']); ?>
+<p class="buyer__name"><strong><?= e($cl['name']) ?></strong> <span class="buyer__status<?= $open ? '' : ' buyer__status--off' ?>"><?= $open ? 'доступ открыт' : 'доступ закрыт' ?></span><?php if ($kitOf): ?> <a class="buyer__status buyer__status--free" href="<?= ADMIN_URL ?>vrachi/#kit-<?= (int) $kitOf['id'] ?>">врач · комплект №<?= (int) $kitOf['id'] ?></a><?php endif; ?></p>
 <p class="buyer__meta">
 <span>Логин: <strong class="buyer__login"><?= e($cl['login']) ?></strong></span>
 <?php if ($cl['email'] !== '' && strcasecmp($cl['email'], $cl['login']) !== 0): ?><span>Почта: <?= e($cl['email']) ?></span><?php endif; ?>
-<span><?= (int) $cl['paid_count'] ? 'Оплачено: ' . number_format((int) $cl['paid_sum'], 0, ',', "\u{A0}") . "\u{A0}₽, " . date('d.m.Y', (int) $cl['paid_at']) . ((int) $cl['paid_count'] > 1 ? ' (заказов: ' . (int) $cl['paid_count'] . ')' : '') : 'Без оплаты — добавлен вручную, ' . date('d.m.Y', (int) $cl['created_at']) ?></span>
+<span><?= $kitOf ? 'Бесплатный доступ по коду врача, ' . date('d.m.Y', (int) $cl['created_at']) : ((int) $cl['paid_count'] ? 'Оплачено: ' . number_format((int) $cl['paid_sum'], 0, ',', "\u{A0}") . "\u{A0}₽, " . date('d.m.Y', (int) $cl['paid_at']) . ((int) $cl['paid_count'] > 1 ? ' (заказов: ' . (int) $cl['paid_count'] . ')' : '') : 'Без оплаты — добавлен вручную, ' . date('d.m.Y', (int) $cl['created_at'])) ?></span>
 <span>Код видео: <code><?= e(client_watermark_code((int) $cl['id'])) ?></code></span>
 </p>
 </div>

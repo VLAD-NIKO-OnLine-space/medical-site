@@ -278,7 +278,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $password = client_new_password((int) $client['id'], $custom !== '' ? $custom : null);
             $email = $client['email'] !== '' ? $client['email'] : (filter_var($client['login'], FILTER_VALIDATE_EMAIL) ? $client['login'] : '');
-            $sent = $email !== '' && access_mail(['email' => $email, 'name' => $client['name'] === 'Участник' ? '' : $client['name']], $password, true);
+            $sent = $email !== '' && access_mail(['email' => $email, 'name' => $client['name'] === 'Участник' ? '' : $client['name']], $password, 'reissue');
             // пароль показываем один раз — чтобы продиктовать покупателю, если письмо не дошло
             $_SESSION['flash'] = "Новый пароль для {$client['login']}: $password — "
                 . ($sent ? "письмо отправлено на $email." : 'письмо не ушло, передайте пароль покупателю сами.');
@@ -306,6 +306,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $id = (int) ($_POST['id'] ?? 0);
         $err = doctor_save($id, $_POST);
         $err === null ? $_SESSION['flash'] = "Комплект №$id: данные сохранены." : $_SESSION['flash_error'] = "Комплект №$id: $err";
+        admin_redirect(ADMIN_URL . "vrachi/#kit-$id");
+    } elseif ($action === 'doctor_devices' && isset($_SESSION['admin'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        doctor_reset_devices($id) ? $_SESSION['flash'] = "Комплект №$id: устройства врача сброшены — он войдёт заново по почте и паролю." : $_SESSION['flash_error'] = "Комплект №$id: доступ врача не активирован.";
+        admin_redirect(ADMIN_URL . "vrachi/#kit-$id");
+    } elseif ($action === 'doctor_code' && isset($_SESSION['admin'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $code = doctor_new_access_code($id);
+        $code !== null ? $_SESSION['flash'] = "Комплект №$id: новый код врача — $code. Старый больше не действует; QR для новой визитки — в комплекте." : $_SESSION['flash_error'] = "Комплект №$id: выдать новый код не удалось.";
         admin_redirect(ADMIN_URL . "vrachi/#kit-$id");
     } elseif ($action === 'review' && isset($_SESSION['admin'])) {
         [$do, $id] = explode(':', (string) ($_POST['review'] ?? '')) + ['', 0];

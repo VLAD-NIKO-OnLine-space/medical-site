@@ -2847,6 +2847,25 @@ html:has(.review-modal[open]) {
   background: linear-gradient(145deg, #0e6c6d, var(--accent-dark));
 }
 
+.chat-modal__readonly {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(220, 241, 238, 0.55);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.chat-modal__readonly svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent-dark);
+}
+
 .chat-modal__form {
   display: grid;
   gap: 10px;
@@ -4994,6 +5013,43 @@ button.cabinet__cover:focus-visible {
   color: var(--accent-dark);
   font-size: 22px;
   font-weight: 800;
+}
+
+/* код врача активирован: адрес, логин и пароль — один раз на экране, на случай если письмо не дойдёт */
+.doctor-creds {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(220, 241, 238, 0.45);
+}
+
+.doctor-creds div {
+  display: grid;
+  gap: 2px;
+}
+
+.doctor-creds dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.doctor-creds dd {
+  margin: 0;
+  font-weight: 650;
+  overflow-wrap: break-word;
+}
+
+.doctor-creds code {
+  padding: 3px 10px;
+  border-radius: 8px;
+  background: #dcf1ee;
+  color: #073a3b;
+  font-size: 17px;
+  letter-spacing: 0.04em;
+  user-select: all;
 }
 
 .login__check {
