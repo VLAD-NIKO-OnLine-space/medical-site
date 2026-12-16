@@ -449,6 +449,36 @@ $buy('price@test.ru');
 $req = api_state()['requests'][$n] ?? ['body' => []];
 check(($req['body']['amount'] ?? null) === ['value' => '7490.00', 'currency' => 'RUB'] && ($req['body']['receipt']['items'][0]['amount']['value'] ?? '') === '7490.00', 'ЮKassa получает 7490.00 — ту же цену, что на сайте, и в чеке тоже');
 
+echo "16. Врачи: комплекты кодов для типографии\n";
+$db->exec('DELETE FROM doctors; DELETE FROM sqlite_sequence WHERE name = \'doctors\''); // копия локальной базы могла прийти с комплектами
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+check(str_contains($page, 'Выпустить комплекты') && str_contains($page, 'Комплектов пока нет'), 'вкладка «Врачи»: выпуск комплектов, пока пусто');
+check(!str_contains(http('GET', '/admin/vrachi/')[2], 'Выпустить комплекты'), 'без входа в админку вкладки не видно');
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_kits', 'count' => '30'], $adm);
+$kits = $q('SELECT * FROM doctors ORDER BY id');
+$codes = array_merge(array_column($kits, 'access_code'), array_column($kits, 'promo_code'));
+check(count($kits) === 30 && count(array_unique($codes)) === 60, '30 комплектов, все 60 кодов разные');
+check(!array_filter($codes, fn($c) => !preg_match('/^[1-9]\d{3}$/D', $c) || !doctor_code_ok($c)), 'коды — 4 цифры без ведущего нуля, без 1111 и 1234');
+check(!array_filter($kits, fn($k) => $k['name'] !== '' || $k['client_id'] !== null), 'комплекты выпущены без данных врача');
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+check(str_contains($page, 'Выпущено комплектов: 30') && str_contains($page, 'csv=1&amp;from=1&amp;to=30') && substr_count($page, 'свободен') >= 30, 'после выпуска — ссылки на файлы и статус «свободен»');
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_kits', 'count' => '0'], $adm);
+check(str_contains(http('GET', '/admin/vrachi/', [], $adm)[2], 'от 1 до ') && count($q('SELECT 1 FROM doctors')) === 30, '0 комплектов — отказ');
+$csv = http('GET', '/admin/vrachi/?csv=1&from=1&to=30', [], $adm);
+$rows = array_map(fn($l) => str_getcsv($l, ';', '"', ''), array_filter(explode("\n", trim(substr($csv[2], 3)))));
+check(str_starts_with($csv[2], "\u{FEFF}") && str_contains($csv[1], 'text/csv') && count($rows) === 31, 'CSV для типографии: BOM для Excel, заголовок и 30 строк');
+check($rows[1] === ['1', $kits[0]['access_code'], "https://bestoncolog.ru/vrach/?k={$kits[0]['access_code']}", $kits[0]['promo_code'], "https://bestoncolog.ru/?s={$kits[0]['promo_code']}"], 'строка CSV: коды и ссылки для QR');
+check(http('GET', '/admin/vrachi/?csv=1')[0] !== 200 || !str_contains(http('GET', '/admin/vrachi/?csv=1')[2], $kits[0]['promo_code']), 'CSV без входа не отдаётся');
+$print = http('GET', '/admin/vrachi/?print=1&from=3&to=4', [], $adm)[2];
+check(substr_count($print, 'data-qr=') === 4 && str_contains($print, $kits[2]['promo_code']) && !str_contains($print, $kits[0]['promo_code']), 'лист печати: по 2 QR на комплект, только № 3–4');
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_save', 'id' => '5', 'name' => 'Иванова Мария Петровна', 'email' => 'ivanova@test.ru', 'phone' => '+7 900 000-00-00', 'note' => 'Ростов, онкодиспансер'], $adm);
+$k5 = $q('SELECT * FROM doctors WHERE id = 5')[0];
+check($k5['name'] === 'Иванова Мария Петровна' && $k5['email'] === 'ivanova@test.ru' && doctor_status($k5) === 'выдан врачу', 'данные врача вписаны в комплект постфактум — «выдан врачу»');
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_save', 'id' => '5', 'name' => 'Иванова', 'email' => 'не почта'], $adm);
+check(str_contains(http('GET', '/admin/vrachi/', [], $adm)[2], 'Почта указана неверно') && $q('SELECT name FROM doctors WHERE id = 5')[0]['name'] === 'Иванова Мария Петровна', 'неверная почта — отказ, данные прежние');
+check(!str_contains(http('GET', '/')[2], 'Иванова') && !str_contains(http('GET', '/')[2], $k5['promo_code']), 'на сайте врачей не видно');
+
 check(!preg_match('/(Fatal|Warning|Deprecated)/', (string) file_get_contents("$dir/site.log")), 'в логе сайта нет ошибок PHP');
 echo $failed ? "\nПРОВАЛЕНО: $failed\nЛоги: $dir\n" : "\nВсё прошло. Временная папка: $dir\n";
 exit($failed ? 1 : 0);

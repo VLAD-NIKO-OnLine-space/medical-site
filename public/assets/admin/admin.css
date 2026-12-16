@@ -117,7 +117,7 @@ svg {
 }
 
 .topbar__title {
-  margin: 0 16px 0 0;
+  margin: 0 auto 0 0;
   font-weight: 700;
 }
 
@@ -151,54 +151,148 @@ svg {
 
 /* Раскладка */
 
+/* слева — панель меню во всю высоту экрана, справа — шапка и содержимое раздела */
+.admin--app {
+  --sidebar: 264px;
+  padding-left: var(--sidebar);
+}
+
 .layout {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: 32px;
+  grid-template-columns: minmax(0, 1fr);
   max-width: calc(var(--container) + 2 * var(--gutter));
   margin: 0 auto;
   padding: 24px var(--gutter) 0;
 }
 
-.sidenav {
-  position: sticky;
-  top: 80px;
-  align-self: start;
+.sidebar {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 11;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: var(--sidebar);
+  padding: 16px 14px 24px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.82);
+  box-shadow: 4px 0 24px rgba(16, 74, 80, 0.05);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+/* название админки — вверху панели, на уровне шапки */
+.sidebar__brand {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 12px 12px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 700;
+}
+
+.sidebar__brand span {
+  margin-left: 6px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* на широком экране название — в панели, в шапке оно лишнее */
+.admin--app .topbar__title {
+  display: none;
+}
+
+.admin--app .topbar {
+  justify-content: flex-end;
+}
+
+.menu {
   display: grid;
   gap: 2px;
 }
 
-.sidenav a {
-  padding: 8px 12px;
-  border-radius: 10px;
+.menu__link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-weight: 500;
   color: var(--text);
   text-decoration: none;
+  transition: background-color 0.2s;
+}
+
+.menu__link svg {
+  color: var(--muted);
+}
+
+.menu__text {
+  flex: 1;
+}
+
+.menu__link:hover {
+  background: rgba(44, 179, 176, 0.12);
+}
+
+.menu__link[aria-current="page"] {
+  font-weight: 700;
+  color: var(--accent-dark);
+  background: rgba(44, 179, 176, 0.16);
+}
+
+.menu__link[aria-current="page"] svg {
+  color: var(--accent-dark);
+}
+
+.menu__link:focus-visible,
+.sidenav a:focus-visible {
+  outline: 3px solid var(--accent-dark);
+  outline-offset: 2px;
+}
+
+/* блоки открытого раздела — вложенным списком под ним */
+.sidenav {
+  display: grid;
+  gap: 1px;
+  margin: 4px 0 8px 21px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
 }
 
 .sidenav a {
   position: relative;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  color: var(--muted);
+  text-decoration: none;
   transition:
     color 0.2s,
     background-color 0.2s;
 }
 
 .sidenav a:hover {
-  background: rgba(44, 179, 176, 0.15);
+  color: var(--text);
+  background: rgba(44, 179, 176, 0.1);
 }
 
 /* блок, который сейчас на экране */
 .sidenav a[aria-current] {
   font-weight: 600;
   color: var(--accent-dark);
-  background: rgba(44, 179, 176, 0.18);
 }
 
 .sidenav a[aria-current]::before {
   content: "";
   position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: 0;
+  top: 6px;
+  bottom: 6px;
+  left: -11px;
   width: 3px;
   border-radius: 3px;
   background: var(--accent);
@@ -445,46 +539,6 @@ textarea.field__input {
   background: rgba(44, 179, 176, 0.12);
 }
 
-/* Вкладки разделов в шапке */
-
-.tabs {
-  display: flex;
-  gap: 4px;
-  margin-right: auto;
-  padding: 4px;
-  border-radius: 999px;
-  background: rgba(16, 74, 80, 0.06);
-}
-
-.tabs__link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 16px;
-  border-radius: 999px;
-  font-weight: 500;
-  color: var(--text);
-  text-decoration: none;
-  white-space: nowrap;
-  transition: background-color 0.2s;
-}
-
-.tabs__link:hover {
-  background: rgba(255, 255, 255, 0.7);
-}
-
-.tabs__link[aria-current="page"] {
-  font-weight: 700;
-  color: var(--accent-dark);
-  background: #fff;
-  box-shadow: 0 2px 8px rgba(16, 74, 80, 0.12);
-}
-
-.tabs__link:focus-visible {
-  outline: 3px solid var(--accent-dark);
-  outline-offset: 2px;
-}
-
 .list,
 .field__input {
   scroll-margin-top: 120px;
@@ -567,14 +621,68 @@ textarea.field__input {
     width: 160px;
   }
 
-  .sidenav {
+  /* узкий экран: разделы — лентой с прокруткой, блоки раздела — второй лентой под ней */
+  .admin--app {
+    padding-left: 0;
+  }
+
+  .admin--app .topbar {
+    justify-content: flex-start;
+  }
+
+  .admin--app .topbar__title {
+    display: block;
+  }
+
+  .sidebar__brand {
+    display: none;
+  }
+
+  .sidebar {
     position: static;
+    z-index: auto;
+    width: auto;
+    margin-bottom: 20px;
+    padding: 6px;
+    overflow: visible;
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    border-radius: var(--radius);
+    background: var(--panel);
+    box-shadow: 0 10px 30px rgba(16, 74, 80, 0.06);
+  }
+
+  .menu {
     display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .menu__link {
+    padding: 8px 10px;
+    font-size: 14px;
+  }
+
+  .sidenav {
+    order: 1;
+    display: flex;
+    flex-basis: 100%;
     overflow-x: auto;
+    margin: 4px 0 0;
+    padding: 6px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
   }
 
   .sidenav a {
     white-space: nowrap;
+  }
+
+  .sidenav a[aria-current]::before {
+    display: none;
+  }
+
+  .sidenav a[aria-current] {
+    background: rgba(44, 179, 176, 0.12);
   }
 
   .panel {
@@ -588,28 +696,6 @@ textarea.field__input {
 
   .topbar__title span {
     display: none;
-  }
-
-  /* вкладки — второй строкой во всю ширину */
-  .topbar {
-    flex-wrap: wrap;
-  }
-
-  .topbar__title {
-    margin-right: auto;
-  }
-
-  .tabs {
-    order: 1;
-    width: 100%;
-    margin: 6px 0 0;
-    overflow-x: auto;
-  }
-
-  .tabs__link {
-    flex: 1;
-    justify-content: center;
-    padding: 7px 10px;
   }
 
   /* узкий экран: у ссылок только иконки, о несохранённом говорит активная кнопка */
@@ -891,4 +977,228 @@ textarea.field__input {
     width: auto;
     min-width: 0;
   }
+}
+
+/* Врачи: выпуск комплектов и карточки комплектов */
+.kits__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.kits__count {
+  width: 180px;
+}
+
+.kits__files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 0;
+}
+
+.buyer__status--free {
+  color: var(--muted);
+  background: rgba(90, 106, 107, 0.1);
+}
+
+.kit__form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 8px;
+  width: 100%;
+}
+
+.kit__form .field__input {
+  min-height: 42px;
+}
+
+.kit__note {
+  grid-column: 1 / 4;
+}
+
+@media (max-width: 800px) {
+  .kit__form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kit__note {
+    grid-column: auto;
+  }
+}
+
+.field__hint a {
+  color: var(--accent-dark);
+  font-weight: 600;
+}
+
+/* карточка комплекта: два «билета» — код врача и промокод — с QR и крупным кодом */
+.kit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch; /* у .buyer space-between — в сетке он сжал бы колонку до содержимого */
+  gap: 14px;
+}
+
+.kit__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.kit__head .buyer__name {
+  margin: 0;
+}
+
+.kit__date {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.kit__codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.kit__ticket {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(135deg, #ffffff, #eef9f8);
+  overflow: hidden;
+}
+
+/* цветная полоса слева: бирюзовая — врач, тёплая — пациентки */
+.kit__ticket::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 5px;
+  background: var(--accent);
+}
+
+.kit__ticket--patient {
+  background: linear-gradient(135deg, #ffffff, #fdf3ec);
+}
+
+.kit__ticket--patient::before {
+  background: #e2925f;
+}
+
+.kit__qr {
+  flex: none;
+  width: 92px;
+  height: 92px;
+  margin-left: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 2px 10px rgba(18, 32, 33, 0.08);
+}
+
+.kit__qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.kit__ticket-body {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+}
+
+.kit__label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-dark);
+}
+
+.kit__ticket--patient .kit__label {
+  color: #b3612f;
+}
+
+.kit__code {
+  margin: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.14em;
+  color: var(--text);
+  user-select: all;
+}
+
+.kit__hint {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.kit__save {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-dark);
+  background: #fff;
+  cursor: pointer;
+}
+
+.kit__save:hover {
+  border-color: var(--accent);
+}
+
+@media (max-width: 800px) {
+  .kit__codes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* «Все комплекты»: отдельный блок под формой выпуска — счётчик, файлы для типографии, пояснение */
+.kits__all {
+  display: grid;
+  gap: 10px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.kits__all-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.kits__all-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.kits__all .field__hint {
+  margin: 0;
+}
+
+/* кнопка-ссылка — без подчёркивания, как обычная кнопка */
+a.admin-btn {
+  text-decoration: none;
 }

@@ -452,3 +452,4 @@ function robots(): string
 require __DIR__ . '/client.php';
 require __DIR__ . '/chat.php';
 require __DIR__ . '/payment.php';
+require __DIR__ . '/doctors.php';

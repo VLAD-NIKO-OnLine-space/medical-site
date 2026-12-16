@@ -3,14 +3,15 @@
 // Подключается из public/index.php для адресов /admin...
 
 const ADMIN_URL = '/admin/';
-// разделы админки: адрес → [группа блоков из content.php, название вкладки]
+// разделы админки (меню слева): адрес → [группа блоков из content.php, название, иконка]
 const ADMIN_SECTIONS = [
-    '/admin/' => ['content', 'Контент сайта'],
-    '/admin/otzyvy/' => ['reviews', 'Отзывы'],
-    '/admin/stranicy/' => ['pages', 'Страницы'],
-    '/admin/chaty/' => ['chats', 'Чаты'],
-    '/admin/pokupateli/' => ['clients', 'Покупатели'],
-    '/admin/cena/' => ['price', 'Цена'],
+    '/admin/' => ['content', 'Контент сайта', 'layers'],
+    '/admin/otzyvy/' => ['reviews', 'Отзывы', 'star'],
+    '/admin/stranicy/' => ['pages', 'Страницы', 'file-text'],
+    '/admin/chaty/' => ['chats', 'Чаты', 'message-circle'],
+    '/admin/pokupateli/' => ['clients', 'Покупатели', 'circle-user'],
+    '/admin/vrachi/' => ['doctors', 'Врачи', 'stethoscope'],
+    '/admin/cena/' => ['price', 'Цена', 'banknote'],
 ];
 const LOGIN_LIMIT = 5;
 const LOGIN_WINDOW = 900;
@@ -232,7 +233,8 @@ $csrf = $_SESSION['csrf'];
 $flash = $_SESSION['flash'] ?? null;
 $flashError = $_SESSION['flash_error'] ?? null;
 $story = $_SESSION['story'] ?? [];
-unset($_SESSION['flash'], $_SESSION['flash_error'], $_SESSION['story']);
+$kitsRange = $_SESSION['kits_range'] ?? null; // только что выпущенные комплекты — их и предложить скачать
+unset($_SESSION['flash'], $_SESSION['flash_error'], $_SESSION['story'], $_SESSION['kits_range']);
 $loginError = null;
 $values = null;
 $errors = [];
@@ -290,6 +292,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['flash'] = ($open ? 'Доступ открыт: ' : 'Доступ закрыт: ') . $client['login'];
         }
         admin_redirect(ADMIN_URL . 'pokupateli/');
+    } elseif ($action === 'doctor_kits' && isset($_SESSION['admin'])) {
+        $n = (int) ($_POST['count'] ?? 0);
+        $range = $n >= 1 && $n <= DOCTOR_KITS_MAX ? doctor_kits_create($n) : null;
+        if ($range) {
+            $_SESSION['flash'] = "Выпущено комплектов: $n (№ {$range[0]}–{$range[1]}). Файлы для типографии — внизу страницы.";
+            $_SESSION['kits_range'] = $range;
+        } else {
+            $_SESSION['flash_error'] = $n >= 1 && $n <= DOCTOR_KITS_MAX ? 'Свободных четырёхзначных кодов не хватает на столько комплектов.' : 'Укажите число комплектов от 1 до ' . DOCTOR_KITS_MAX . '.';
+        }
+        admin_redirect(ADMIN_URL . 'vrachi/#kits');
+    } elseif ($action === 'doctor_save' && isset($_SESSION['admin'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $err = doctor_save($id, $_POST);
+        $err === null ? $_SESSION['flash'] = "Комплект №$id: данные сохранены." : $_SESSION['flash_error'] = "Комплект №$id: $err";
+        admin_redirect(ADMIN_URL . "vrachi/#kit-$id");
     } elseif ($action === 'review' && isset($_SESSION['admin'])) {
         [$do, $id] = explode(':', (string) ($_POST['review'] ?? '')) + ['', 0];
         $id = (int) $id;
@@ -339,6 +356,27 @@ if (!isset($_SESSION['admin'])) {
         exit;
     }
     require __DIR__ . '/views/login.php';
+    exit;
+}
+
+// «Врачи»: файлы для типографии — CSV (Excel открывает его с кириллицей благодаря BOM) и лист с QR для печати
+if ($group === 'doctors' && (isset($_GET['csv']) || isset($_GET['print']))) {
+    $from = max(1, (int) ($_GET['from'] ?? 1));
+    $to = (int) ($_GET['to'] ?? 0) ?: PHP_INT_MAX;
+    $kits = doctor_kits($from, $to);
+    if (isset($_GET['csv'])) {
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="bestoncolog-kody-' . $from . '-' . ($kits ? end($kits)['id'] : $from) . '.csv"');
+        $out = fopen('php://output', 'w');
+        fwrite($out, "\u{FEFF}");
+        fputcsv($out, ['Комплект', 'Код врача (визитка врача)', 'QR визитки врача', 'Промокод (визитки пациенток)', 'QR визиток пациенток'], ';', '"', '');
+        foreach ($kits as $k) {
+            $links = doctor_links($k);
+            fputcsv($out, [$k['id'], $k['access_code'], $links['doctor'], $k['promo_code'], $links['patient']], ';', '"', '');
+        }
+        exit;
+    }
+    require __DIR__ . '/views/doctors-print.php';
     exit;
 }
 

@@ -7,19 +7,14 @@
 <title><?= e($sectionTitle) ?> — админка <?= e(content('site')['name']) ?></title>
 <link rel="stylesheet" href="<?= e(asset('/assets/admin/admin.css')) ?>">
 </head>
-<body class="admin">
+<body class="admin admin--app">
 <header class="topbar">
 <p class="topbar__title">Админка <span><?= e(content('site')['name']) ?></span></p>
 <?php $queue = review_queue(); ?>
-<nav class="tabs" aria-label="Разделы админки">
-<?php foreach (ADMIN_SECTIONS as $href => [$g, $title]): ?>
-<a class="tabs__link" href="<?= $href ?>"<?= $href === $url ? ' aria-current="page"' : '' ?>><?= e($title) ?><?php if ($g === 'reviews'): ?> <span class="badge" title="Ждут модерации" data-queue-count<?= $queue ? '' : ' hidden' ?>><?= count($queue) ?></span><?php endif; ?></a>
-<?php endforeach; ?>
-</nav>
 <?php /* кнопка снаружи формы редактора — привязана к ней атрибутом form; неактивна, пока ничего не изменено
    (после ошибки сохранения изменения на странице не сохранены — тогда активна сразу) */ ?>
 <span class="topbar__status" data-dirty-note<?= $errors ? '' : ' hidden' ?>>Есть несохранённые изменения</span>
-<button class="admin-btn topbar__save" type="submit" form="editor-form" data-save<?= $errors ? '' : ' disabled' ?><?= in_array($group, ['chats', 'clients'], true) ? ' hidden' : '' ?>><?= icon('save', '', 18) ?><span>Сохранить</span></button>
+<button class="admin-btn topbar__save" type="submit" form="editor-form" data-save<?= $errors ? '' : ' disabled' ?><?= in_array($group, ['chats', 'clients', 'doctors'], true) ? ' hidden' : '' ?>><?= icon('save', '', 18) ?><span>Сохранить</span></button>
 <a class="topbar__link" href="/" target="_blank" rel="noopener" aria-label="Открыть сайт"><?= icon('external-link', '', 18) ?><span>Открыть сайт</span></a>
 <form method="post" action="<?= ADMIN_URL ?>">
 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -38,6 +33,13 @@ if ($group === 'reviews') {
 }
 ?>
 <div class="layout">
+<aside class="sidebar">
+<p class="sidebar__brand">Админка <span><?= e(content('site')['name']) ?></span></p>
+<?php /* меню разделов слева; у открытого раздела под ним — его блоки (подсвечивается тот, что на экране) */ ?>
+<nav class="menu" aria-label="Разделы админки">
+<?php foreach (ADMIN_SECTIONS as $href => [$g, $title, $ico]): ?>
+<a class="menu__link" href="<?= $href ?>"<?= $href === $url ? ' aria-current="page"' : '' ?>><?= icon($ico, '', 18) ?><span class="menu__text"><?= e($title) ?></span><?php if ($g === 'reviews'): ?> <span class="badge" title="Ждут модерации" data-queue-count<?= $queue ? '' : ' hidden' ?>><?= count($queue) ?></span><?php endif; ?></a>
+<?php if ($href === $url): ?>
 <nav class="sidenav" aria-label="Блоки раздела «<?= e($sectionTitle) ?>»"<?= $pane ? ' data-panes' : '' ?>>
 <?php if ($group === 'chats'): ?>
 <a href="#story">Добавить опыт</a>
@@ -45,6 +47,9 @@ if ($group === 'reviews') {
 <?php elseif ($group === 'clients'): ?>
 <a href="#clients">Покупатели</a>
 <a href="#orders">Заказы</a>
+<?php elseif ($group === 'doctors'): ?>
+<a href="#kits">Выпустить комплекты</a>
+<a href="#doctors">Комплекты и врачи</a>
 <?php elseif ($group === 'reviews'): ?>
 <?php foreach ($panes as $id => $title): ?>
 <a href="#<?= $id ?>" data-pane-link="<?= $id ?>"<?= $id === $pane ? ' aria-current="page"' : '' ?>><?= $title ?><?php if ($id === 'moderation'): ?> <span class="badge" data-queue-count<?= $queue ? '' : ' hidden' ?>><?= count($queue) ?></span><?php elseif ($id === 'published'): ?> <span class="badge badge--muted"><?= $published ?></span><?php endif; ?></a>
@@ -55,8 +60,14 @@ if ($group === 'reviews') {
 <?php endforeach; ?>
 <?php endif; ?>
 </nav>
+<?php endif; ?>
+<?php endforeach; ?>
+</nav>
+</aside>
 <?php if ($group === 'clients'): ?>
 <?php require __DIR__ . '/clients.php'; ?>
+<?php elseif ($group === 'doctors'): ?>
+<?php require __DIR__ . '/doctors.php'; ?>
 <?php else: ?>
 <form class="editor" id="editor-form" method="post" action="<?= e($url) ?>" enctype="multipart/form-data" data-editor novalidate>
 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
