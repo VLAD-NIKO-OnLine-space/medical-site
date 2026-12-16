@@ -77,6 +77,8 @@ $notice = static function (string $text, bool $bad = false): string {
 <?php if (!$order): ?>
 <?= $notice('Этот заказ открыт в другом браузере. Если вы оплатили доступ, письмо с данными для входа придёт на почту, указанную при оплате.' . ($support !== '' ? " Если письма нет в течение часа, напишите на $support." : '')) ?>
 <a class="btn login__submit" href="/vhod/"><?= icon('door-closed', 'door-open') ?>Войти</a>
+<?php elseif ($status === 'succeeded' && $order['refunded_at'] !== null): ?>
+<?= $notice('По этому заказу деньги возвращены, доступ закрыт.' . ($support !== '' ? " Вопросы — на $support." : '')) ?>
 <?php elseif ($status === 'succeeded'): ?>
 <?= $notice('Спасибо за покупку! Доступ открыт. ' . match (true) {
     $order['mailed'] && $order['new_client'] => "Логин и пароль для входа отправлены на {$order['email']} — если письма нет, проверьте папку «Спам». Кассовый чек пришлёт ЮKassa.",

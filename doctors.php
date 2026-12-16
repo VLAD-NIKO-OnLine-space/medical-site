@@ -15,6 +15,8 @@ function doctor_db(): PDO
         $db->exec('CREATE TABLE IF NOT EXISTS doctors (id INTEGER PRIMARY KEY AUTOINCREMENT, access_code TEXT NOT NULL UNIQUE, promo_code TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT \'\', email TEXT NOT NULL DEFAULT \'\', phone TEXT NOT NULL DEFAULT \'\', note TEXT NOT NULL DEFAULT \'\', client_id INTEGER, created_at INTEGER NOT NULL, ended_at INTEGER)');
         // неверные промокоды с IP за последний час — против перебора
         $db->exec('CREATE TABLE IF NOT EXISTS promo_attempts (ip TEXT NOT NULL, at INTEGER NOT NULL)');
+        // выплаты врачу: переводы со счёта ИП, внесённые вручную (сумма в рублях, дата перевода, номер платёжки или комментарий)
+        $db->exec('CREATE TABLE IF NOT EXISTS doctor_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, doctor_id INTEGER NOT NULL, amount INTEGER NOT NULL, paid_on TEXT NOT NULL, note TEXT NOT NULL DEFAULT \'\', created_at INTEGER NOT NULL)');
         $ready = true;
     }
     return $db;
@@ -228,15 +230,122 @@ function promo_from_link(string $url): void
     exit;
 }
 
-/** Продажи по промокодам: doctor_id → [оплат, начислено бонусов]. */
-function doctor_sales(): array
+/** Депо — неснижаемый остаток на случай возвратов; порог — от какой суммы «к выплате» делать перевод. Рубли, из вкладки «Цена». */
+function doctor_deposit(): int
+{
+    $v = content('promo')['deposit'];
+    return preg_match('/^\d{1,7}$/D', $v) ? (int) $v : 0;
+}
+
+function doctor_payout_min(): int
+{
+    $v = content('promo')['payout_min'];
+    return preg_match('/^\d{1,7}$/D', $v) ? (int) $v : 0;
+}
+
+/** Баланс по комплектам: doctor_id → продажи, начислено, возвраты, выплачено, остаток, депо, к выплате.
+ * Начислено — бонусы оплаченных заказов без возврата (у заказа с возвратом бонус снимается).
+ * Остаток = начислено − выплачено (может быть меньше нуля: возврат после выплаты — долг покрывается депо и будущими бонусами).
+ * К выплате = остаток − депо; после завершения сотрудничества депо не держится — к выплате весь остаток. */
+function doctor_balances(): array
 {
     payment_db();
+    $db = doctor_db();
     $out = [];
-    foreach (doctor_db()->query('SELECT doctor_id, COUNT(*) n, SUM(bonus) bonus FROM orders WHERE doctor_id IS NOT NULL AND status = \'succeeded\' GROUP BY doctor_id') as $r) {
-        $out[(int) $r['doctor_id']] = ['sales' => (int) $r['n'], 'bonus' => (int) $r['bonus']];
+    foreach ($db->query('SELECT id, ended_at FROM doctors') as $k) {
+        $out[(int) $k['id']] = ['sales' => 0, 'earned' => 0, 'refunds' => 0, 'paid' => 0, 'ended' => $k['ended_at'] !== null];
     }
+    foreach ($db->query('SELECT doctor_id, refunded_at IS NOT NULL AS refunded, COUNT(*) n, SUM(bonus) bonus FROM orders WHERE doctor_id IS NOT NULL AND status = \'succeeded\' GROUP BY doctor_id, refunded') as $r) {
+        if (!isset($out[(int) $r['doctor_id']])) {
+            continue;
+        }
+        $b = &$out[(int) $r['doctor_id']];
+        if ($r['refunded']) {
+            $b['refunds'] += (int) $r['n'];
+        } else {
+            $b['sales'] += (int) $r['n'];
+            $b['earned'] += (int) $r['bonus'];
+        }
+        unset($b);
+    }
+    foreach ($db->query('SELECT doctor_id, SUM(amount) s FROM doctor_payouts GROUP BY doctor_id') as $r) {
+        if (isset($out[(int) $r['doctor_id']])) {
+            $out[(int) $r['doctor_id']]['paid'] = (int) $r['s'];
+        }
+    }
+    $deposit = doctor_deposit();
+    foreach ($out as &$b) {
+        $b['balance'] = $b['earned'] - $b['paid'];
+        $b['deposit'] = $b['ended'] ? 0 : max(0, min($deposit, $b['balance']));
+        $b['due'] = max(0, $b['balance'] - ($b['ended'] ? 0 : $deposit));
+        // пора переводить: набралось от порога; после завершения — любой остаток (вернуть депо)
+        $b['payout_now'] = $b['due'] > 0 && ($b['ended'] || $b['due'] >= doctor_payout_min());
+    }
+    unset($b);
     return $out;
+}
+
+/** Выплаты врачу, новые сверху. */
+function doctor_payouts(int $kitId): array
+{
+    $q = doctor_db()->prepare('SELECT * FROM doctor_payouts WHERE doctor_id = ? ORDER BY paid_on DESC, id DESC');
+    $q->execute([$kitId]);
+    return $q->fetchAll();
+}
+
+/** Отметить перевод врачу. null — записано, иначе текст ошибки. Переплату (больше, чем к выплате) не даём. */
+function doctor_payout_add(int $kitId, array $post): ?string
+{
+    $amount = preg_replace('/[\s\x{A0}₽]+/u', '', is_string($post['amount'] ?? null) ? $post['amount'] : '');
+    $date = is_string($post['paid_on'] ?? null) ? $post['paid_on'] : '';
+    $note = clean_text($post['note'] ?? '', 200, false);
+    if (!preg_match('/^[1-9]\d{0,6}$/D', $amount)) {
+        return 'Сумма — целым числом рублей, например 5000.';
+    }
+    $d = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+    if (!$d || $d->format('Y-m-d') !== $date || $date > date('Y-m-d') || $date < '2026-01-01') {
+        return 'Укажите дату перевода — не позже сегодняшней.';
+    }
+    if ($note === null) {
+        return 'Комментарий — до 200 символов.';
+    }
+    $db = doctor_db();
+    $db->beginTransaction();
+    $b = doctor_balances()[$kitId] ?? null;
+    if (!$b) {
+        $db->rollBack();
+        return 'Комплект не найден.';
+    }
+    if ((int) $amount > $b['due']) {
+        $db->rollBack();
+        return 'Это больше, чем сейчас к выплате (' . rub($b['due']) . ').';
+    }
+    $db->prepare('INSERT INTO doctor_payouts (doctor_id, amount, paid_on, note, created_at) VALUES (?, ?, ?, ?, ?)')->execute([$kitId, (int) $amount, $date, $note, time()]);
+    $db->commit();
+    return null;
+}
+
+/** Удалить ошибочно внесённую выплату. */
+function doctor_payout_delete(int $payoutId): ?int
+{
+    $db = doctor_db();
+    $q = $db->prepare('SELECT doctor_id FROM doctor_payouts WHERE id = ?');
+    $q->execute([$payoutId]);
+    $kit = $q->fetchColumn();
+    if ($kit === false) {
+        return null;
+    }
+    $db->prepare('DELETE FROM doctor_payouts WHERE id = ?')->execute([$payoutId]);
+    return (int) $kit;
+}
+
+/** Завершить сотрудничество: промокод и код врача перестают действовать, депо уходит «к выплате».
+ * Доступ врача к видеогиду не трогаем — закрыть его можно во вкладке «Покупатели». $resume — возобновить. */
+function doctor_set_ended(int $kitId, bool $ended): bool
+{
+    $q = doctor_db()->prepare($ended ? 'UPDATE doctors SET ended_at = ? WHERE id = ? AND ended_at IS NULL' : 'UPDATE doctors SET ended_at = NULL WHERE id = ? AND ended_at IS NOT NULL');
+    $q->execute($ended ? [time(), $kitId] : [$kitId]);
+    return $q->rowCount() === 1;
 }
 
 // ---------- Код врача (код №1): бесплатный бессрочный доступ ----------

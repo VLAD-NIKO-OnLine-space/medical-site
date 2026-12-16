@@ -316,6 +316,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $code = doctor_new_access_code($id);
         $code !== null ? $_SESSION['flash'] = "Комплект №$id: новый код врача — $code. Старый больше не действует; QR для новой визитки — в комплекте." : $_SESSION['flash_error'] = "Комплект №$id: выдать новый код не удалось.";
         admin_redirect(ADMIN_URL . "vrachi/#kit-$id");
+    } elseif ($action === 'doctor_payout' && isset($_SESSION['admin'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $err = doctor_payout_add($id, $_POST);
+        $err === null ? $_SESSION['flash'] = "Комплект №$id: перевод отмечен." : $_SESSION['flash_error'] = "Комплект №$id: $err";
+        admin_redirect(ADMIN_URL . "vrachi/#kit-$id");
+    } elseif ($action === 'doctor_payout_delete' && isset($_SESSION['admin'])) {
+        $kit = doctor_payout_delete((int) ($_POST['payout'] ?? 0));
+        $kit !== null ? $_SESSION['flash'] = "Комплект №$kit: выплата удалена." : $_SESSION['flash_error'] = 'Выплата не найдена.';
+        admin_redirect(ADMIN_URL . 'vrachi/' . ($kit !== null ? "#kit-$kit" : ''));
+    } elseif ($action === 'doctor_end' && isset($_SESSION['admin'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $end = ($_POST['end'] ?? '') === '1';
+        doctor_set_ended($id, $end)
+            ? $_SESSION['flash'] = "Комплект №$id: " . ($end ? 'сотрудничество завершено, депо — к выплате.' : 'сотрудничество возобновлено, коды снова действуют.')
+            : $_SESSION['flash_error'] = "Комплект №$id: ничего не изменилось.";
+        admin_redirect(ADMIN_URL . "vrachi/#kit-$id");
+    } elseif ($action === 'refund' && isset($_SESSION['admin'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        [$msg, $ok] = refund_order($id, (int) ($_POST['expect'] ?? -1));
+        $ok ? $_SESSION['flash'] = $msg : $_SESSION['flash_error'] = $msg;
+        admin_redirect(ADMIN_URL . 'pokupateli/#order-' . $id);
     } elseif ($action === 'review' && isset($_SESSION['admin'])) {
         [$do, $id] = explode(':', (string) ($_POST['review'] ?? '')) + ['', 0];
         $id = (int) $id;
@@ -370,6 +391,18 @@ if (!isset($_SESSION['admin'])) {
     }
     require __DIR__ . '/views/login.php';
     exit;
+}
+
+// «Покупатели»: подтверждение возврата — расчёт по живым данным ЮKassa, кнопка «Вернуть»
+$refundView = null;
+if ($group === 'clients' && isset($_GET['vozvrat'])) {
+    $q = payment_db()->prepare('SELECT * FROM orders WHERE id = ?');
+    $q->execute([(int) $_GET['vozvrat']]);
+    $o = $q->fetch();
+    if ($o) {
+        $retry = $o['refund_status'] === 'pending' && $o['refunded_at'] === null;
+        $refundView = $retry ? [$o, ['income' => (int) $o['refund_kopecks'], 'paid' => (int) $o['amount'] * 100, 'fee' => (int) $o['amount'] * 100 - (int) $o['refund_kopecks']], null, true] : [$o, ...refund_preview($o), false];
+    }
 }
 
 // «Врачи»: файлы для типографии — CSV (Excel открывает его с кириллицей благодаря BOM) и лист с QR для печати

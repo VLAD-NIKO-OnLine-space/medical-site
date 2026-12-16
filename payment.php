@@ -81,7 +81,10 @@ function payment_db(): PDO
         $db->exec('CREATE TABLE IF NOT EXISTS password_requests (ip TEXT NOT NULL, email TEXT NOT NULL, at INTEGER NOT NULL)');
         // промокод врача: amount — уже со скидкой; discount и bonus — суммы на момент заказа (смена настроек их не трогает)
         $have = array_column($db->query('PRAGMA table_info(orders)')->fetchAll(), 'name');
-        foreach (['promo_code' => 'TEXT', 'doctor_id' => 'INTEGER', 'discount' => 'INTEGER NOT NULL DEFAULT 0', 'bonus' => 'INTEGER NOT NULL DEFAULT 0'] as $col => $type) {
+        // возврат: refund_status — pending (запрос ушёл), succeeded, canceled; refunded_at — деньги возвращены (бонус врача снят, доступ закрыт);
+        // refund_key — ключ идемпотентности: повтор того же запроса не создаст второй возврат
+        foreach (['promo_code' => 'TEXT', 'doctor_id' => 'INTEGER', 'discount' => 'INTEGER NOT NULL DEFAULT 0', 'bonus' => 'INTEGER NOT NULL DEFAULT 0',
+            'refund_status' => 'TEXT', 'refund_key' => 'TEXT', 'refund_id' => 'TEXT', 'refund_kopecks' => 'INTEGER NOT NULL DEFAULT 0', 'refunded_at' => 'INTEGER'] as $col => $type) {
             if (!in_array($col, $have, true)) {
                 try {
                     $db->exec("ALTER TABLE orders ADD COLUMN $col $type");
@@ -431,8 +434,8 @@ function sale_notify(array $order, bool $new, bool $mailed): void
         return;
     }
     $amount = number_format((int) $order['amount'], 0, '', ' ') . ' ₽';
-    $total = (int) payment_db()->query('SELECT COALESCE(SUM(amount), 0) FROM orders WHERE status = \'succeeded\'')->fetchColumn();
-    $count = (int) payment_db()->query('SELECT COUNT(*) FROM orders WHERE status = \'succeeded\'')->fetchColumn();
+    $total = (int) payment_db()->query('SELECT COALESCE(SUM(amount), 0) FROM orders WHERE status = \'succeeded\' AND refunded_at IS NULL')->fetchColumn();
+    $count = (int) payment_db()->query('SELECT COUNT(*) FROM orders WHERE status = \'succeeded\' AND refunded_at IS NULL')->fetchColumn();
     $body = "Новая оплата доступа к видеогиду.\n\n"
         . "Заказ: №{$order['id']}\n"
         . "Сумма: $amount" . (payment_test_mode() ? ' (тестовый магазин, деньги ненастоящие)' : '') . "\n"
@@ -444,6 +447,124 @@ function sale_notify(array $order, bool $new, bool $mailed): void
         . "Всего оплат: $count на " . number_format($total, 0, '', ' ') . " ₽.\n"
         . 'Админка: ' . (parse_url(site()['domain'], PHP_URL_HOST) ?: 'bestoncolog.ru') . "/admin/pokupateli\n";
     smtp_send($to, ($mailed ? '' : '[письмо покупателю не ушло] ') . "Оплата $amount — {$order['email']}", $body);
+}
+
+// ---------- Возврат денег покупателю (админка, «Покупатели» → «Заказы») ----------
+// Возвращается оплаченное минус комиссия ЮKassa, фактически удержанная с этого платежа (income_amount платежа):
+// по п. 11.3 оферты. Комиссия при возврате ЮKassa не возвращает. Частичный возврат — с чеком возврата (receipt), полный — без.
+// Статус заказа остаётся succeeded: иначе повторное уведомление ЮKassa об оплате снова открыло бы доступ (payment_grant).
+
+/** Расчёт возврата по живым данным ЮKassa: [['paid', 'income', 'fee'] в копейках, null] или [null, ошибка]. */
+function refund_preview(array $order): array
+{
+    if ($order['status'] !== 'succeeded' || $order['payment_id'] === null) {
+        return [null, 'Заказ не оплачен — возвращать нечего.'];
+    }
+    if ($order['refunded_at'] !== null) {
+        return [null, 'По этому заказу деньги уже возвращены.'];
+    }
+    $p = yookassa('GET', '/payments/' . rawurlencode($order['payment_id']));
+    if ($p === null) {
+        return [null, 'ЮKassa не ответила. Попробуйте через минуту.'];
+    }
+    $paid = payment_kopecks($p['amount']['value'] ?? null);
+    $income = payment_kopecks($p['income_amount']['value'] ?? null);
+    if (($p['id'] ?? null) !== $order['payment_id'] || ($p['status'] ?? '') !== 'succeeded' || $paid !== (int) $order['amount'] * 100 || $income < 0 || $income > $paid) {
+        return [null, 'Платёж в ЮKassa не совпадает с заказом — проверьте его в кабинете ЮKassa.'];
+    }
+    if (($p['refundable'] ?? true) !== true) {
+        return [null, 'ЮKassa не разрешает возврат по этому платежу — проверьте его в кабинете ЮKassa.'];
+    }
+    if (payment_kopecks($p['refunded_amount']['value'] ?? '0.00') > 0) {
+        return [null, 'По этому платежу в ЮKassa уже был возврат — проверьте его в кабинете ЮKassa.'];
+    }
+    if ($income < 100) {
+        return [null, 'После комиссии к возврату меньше 1 ₽ — ЮKassa такой возврат не примет.'];
+    }
+    return [['paid' => $paid, 'income' => $income, 'fee' => $paid - $income], null];
+}
+
+/** Вернуть деньги: $expect — сумма из расчёта, который видел админ (защита от изменившихся данных).
+ * Сообщение для админки; второй элемент — true, если деньги возвращены. */
+function refund_order(int $id, int $expect): array
+{
+    $db = payment_db();
+    $q = $db->prepare('SELECT * FROM orders WHERE id = ?');
+    $q->execute([$id]);
+    $order = $q->fetch();
+    if (!$order) {
+        return ['Заказ не найден.', false];
+    }
+    // запрос ушёл, а ответа не было — повторяем с тем же ключом: ЮKassa вернёт тот же возврат, второго не будет
+    $retry = $order['refund_status'] === 'pending' && $order['refunded_at'] === null && $order['refund_key'] !== null;
+    if (!$retry) {
+        [$calc, $error] = refund_preview($order);
+        if ($error !== null) {
+            return [$error, false];
+        }
+        if ($calc['income'] !== $expect) {
+            return ['Сумма к возврату изменилась — откройте возврат заново и проверьте её.', false];
+        }
+        // один возврат на заказ: второй клик или вторая вкладка сюда не пройдут
+        $key = bin2hex(random_bytes(16));
+        $lock = $db->prepare('UPDATE orders SET refund_status = \'pending\', refund_key = ?, refund_kopecks = ? WHERE id = ? AND refunded_at IS NULL AND (refund_status IS NULL OR refund_status = \'canceled\')');
+        $lock->execute([$key, $calc['income'], $id]);
+        if ($lock->rowCount() !== 1) {
+            return ['Возврат по этому заказу уже запущен.', false];
+        }
+        $order['refund_key'] = $key;
+        $order['refund_kopecks'] = $calc['income'];
+    }
+    $kopecks = (int) $order['refund_kopecks'];
+    $money = ['value' => sprintf('%d.%02d', intdiv($kopecks, 100), $kopecks % 100), 'currency' => 'RUB'];
+    $body = ['payment_id' => $order['payment_id'], 'amount' => $money, 'description' => cut128("Возврат по заказу №$id")];
+    if ($kopecks < (int) $order['amount'] * 100) { // частичный возврат — чек возврата на эту сумму (54-ФЗ)
+        $c = payment_config();
+        $body['receipt'] = ['customer' => ['email' => $order['email']], 'items' => [[
+            'description' => cut128('Доступ к видеогиду «' . content('site')['name'] . '»'), 'quantity' => 1, 'amount' => $money,
+            'vat_code' => (int) $c['vat_code'], 'payment_subject' => $c['payment_subject'], 'payment_mode' => $c['payment_mode'],
+        ]]];
+    }
+    $r = yookassa('POST', '/refunds', $body, $order['refund_key']);
+    if ($r === null) {
+        payment_log("заказ $id: возврат не создан, ответа ЮKassa нет — можно повторить");
+        return ['ЮKassa не ответила. Нажмите «Повторить возврат» — второго возврата не будет.', false];
+    }
+    $status = (string) ($r['status'] ?? '');
+    if ($status === 'canceled') {
+        $db->prepare('UPDATE orders SET refund_status = \'canceled\', refund_id = ? WHERE id = ?')->execute([(string) ($r['id'] ?? ''), $id]);
+        $reason = (string) ($r['cancellation_details']['reason'] ?? '');
+        payment_log("заказ $id: ЮKassa отклонила возврат ($reason)");
+        return ['ЮKassa отклонила возврат' . ($reason !== '' ? " ($reason)" : '') . ($reason === 'insufficient_funds' ? ': на балансе магазина не хватает денег.' : '.') . ' Доступ и бонус не тронуты.', false];
+    }
+    if (!in_array($status, ['succeeded', 'pending'], true)) {
+        payment_log("заказ $id: непонятный ответ на возврат: " . substr(json_encode($r), 0, 300));
+        return ['Непонятный ответ ЮKassa — проверьте возврат в кабинете ЮKassa.', false];
+    }
+    $db->beginTransaction();
+    $db->prepare('UPDATE orders SET refund_status = ?, refund_id = ?, refunded_at = ? WHERE id = ?')->execute([$status, (string) ($r['id'] ?? ''), time(), $id]);
+    // доступ закрываем, если других оплат нет и это не врач
+    $closed = false;
+    if ($order['client_id'] !== null) {
+        $q = $db->prepare('SELECT COUNT(*) FROM orders WHERE client_id = ? AND id <> ? AND status = \'succeeded\' AND refunded_at IS NULL');
+        $q->execute([$order['client_id'], $id]);
+        if (!$q->fetchColumn() && !doctor_of_client((int) $order['client_id'])) {
+            client_set_access((int) $order['client_id'], false);
+            $closed = true;
+        }
+    }
+    $db->commit();
+    $sum = rub_kopecks($kopecks);
+    payment_log("заказ $id: возврат $sum ($status)" . ($closed ? ', доступ закрыт' : '') . ($order['doctor_id'] !== null ? ", бонус врача (комплект №{$order['doctor_id']}) снят" : ''));
+    return ["Заказ №$id: возвращено $sum" . ($status === 'pending' ? ' (ЮKassa ещё обрабатывает возврат)' : '') . '.'
+        . ($closed ? ' Доступ покупателя закрыт.' : ' Доступ не закрыт: у покупателя есть другие оплаты.')
+        . ($order['doctor_id'] !== null ? " Бонус врача по комплекту №{$order['doctor_id']} снят." : ''), true];
+}
+
+/** «4 825,50 ₽» из копеек; без копеек — «5 000 ₽». */
+function rub_kopecks(int $kopecks): string
+{
+    return $kopecks % 100 ? number_format($kopecks / 100, 2, ',', "\u{A0}") . "\u{A0}₽" : rub(intdiv($kopecks, 100));
 }
 
 /** Обработчик /oplata/uvedomlenie/ — уведомления ЮKassa. 200 — обработано, 500 — пусть ЮKassa повторит. */

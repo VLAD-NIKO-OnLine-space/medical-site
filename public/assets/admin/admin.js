@@ -107,15 +107,34 @@ window.addEventListener("pageshow", () => {
 
 // «Покупатели»: поиск по имени и почте прямо на странице
 const buyersSearch = document.querySelector("[data-buyers-search]");
-buyersSearch?.addEventListener("input", () => {
+// «Врачи»: фильтр по статусу комплекта работает вместе с поиском
+let kitFilter = "";
+const filterBuyers = () => {
   const q = buyersSearch.value.trim().toLowerCase();
   let shown = 0;
   document.querySelectorAll("[data-buyer]").forEach((b) => {
-    b.hidden = q !== "" && !b.dataset.buyer.toLowerCase().includes(q);
+    b.hidden = (q !== "" && !b.dataset.buyer.toLowerCase().includes(q)) || (kitFilter !== "" && b.dataset.kitStatus !== kitFilter);
     shown += b.hidden ? 0 : 1;
   });
   document.querySelector("[data-buyers-empty]").hidden = shown > 0;
-});
+};
+buyersSearch?.addEventListener("input", filterBuyers);
+document.querySelectorAll("[data-kit-filter]").forEach((btn) => btn.addEventListener("click", () => {
+  kitFilter = btn.dataset.kitFilter;
+  document.querySelectorAll("[data-kit-filter]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+  filterBuyers();
+}));
+
+// «Врачи»: комплект, на который ведёт ссылка (#kit-N — после сохранения, из «К выплате», из «Покупателей»), открыт и виден
+const openKit = () => {
+  const kit = location.hash.startsWith("#kit-") ? document.getElementById(location.hash.slice(1)) : null;
+  if (kit?.matches("[data-kit]")) {
+    kit.open = true;
+    kit.scrollIntoView({ block: "start" });
+  }
+};
+openKit();
+window.addEventListener("hashchange", openKit);
 
 // модерация отзывов: удаление — только после подтверждения
 document.addEventListener("click", (e) => {

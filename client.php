@@ -120,7 +120,7 @@ function client_list(): array
     payment_db(); // таблица orders
     return client_db()->query('SELECT c.id, c.login, c.email, c.name, c.access_until, c.created_at,
         COUNT(o.id) AS paid_count, COALESCE(SUM(o.amount), 0) AS paid_sum, MIN(o.paid_at) AS paid_at
-        FROM clients c LEFT JOIN orders o ON o.client_id = c.id AND o.status = \'succeeded\'
+        FROM clients c LEFT JOIN orders o ON o.client_id = c.id AND o.status = \'succeeded\' AND o.refunded_at IS NULL
         GROUP BY c.id ORDER BY c.id DESC')->fetchAll();
 }
 

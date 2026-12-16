@@ -17,10 +17,33 @@ if (PHP_SAPI === 'cli-server') { // ---------- поддельный API ЮKassa 
         $body = json_decode(file_get_contents('php://input'), true);
         $id = 'pay-' . (count($state['payments']) + 1);
         $state['requests'][] = ['idempotence' => $_SERVER['HTTP_IDEMPOTENCE_KEY'] ?? '', 'body' => $body];
+        // income_amount — сумма за вычетом комиссии ЮKassa (в тесте 3,5%)
+        $income = intdiv((int) round((float) $body['amount']['value'] * 100) * 965, 1000);
         $state['payments'][$id] = ['id' => $id, 'status' => 'pending', 'paid' => false, 'amount' => $body['amount'], 'metadata' => $body['metadata'],
+            'income_amount' => ['value' => sprintf('%d.%02d', intdiv($income, 100), $income % 100), 'currency' => 'RUB'], 'refunded_amount' => ['value' => '0.00', 'currency' => 'RUB'],
             'confirmation' => ['type' => 'redirect', 'confirmation_url' => "https://yoomoney.test/checkout/$id"]];
         file_put_contents("$dir/api.json", json_encode($state));
         exit(json_encode($state['payments'][$id]));
+    }
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && $path === '/v3/refunds') {
+        // возврат: тот же Idempotence-Key — тот же возврат; refund_mode у платежа — succeeded (по умолчанию), canceled, down (нет ответа)
+        $body = json_decode(file_get_contents('php://input'), true);
+        $key = $_SERVER['HTTP_IDEMPOTENCE_KEY'] ?? '';
+        $pay = $state['payments'][$body['payment_id']] ?? null;
+        $mode = $pay['refund_mode'] ?? 'succeeded';
+        if ($mode === 'down') {
+            http_response_code(503);
+            exit('{}');
+        }
+        if (!isset($state['refunds'][$key])) {
+            $state['refunds'][$key] = ['id' => 'ref-' . (count($state['refunds'] ?? []) + 1), 'status' => $mode, 'amount' => $body['amount'], 'payment_id' => $body['payment_id'], 'receipt' => $body['receipt'] ?? null]
+                + ($mode === 'canceled' ? ['cancellation_details' => ['party' => 'yoo_money', 'reason' => 'insufficient_funds']] : []);
+            if ($mode === 'succeeded') {
+                $state['payments'][$body['payment_id']]['refunded_amount'] = $body['amount'];
+            }
+        }
+        file_put_contents("$dir/api.json", json_encode($state));
+        exit(json_encode($state['refunds'][$key]));
     }
     if ($_SERVER['REQUEST_METHOD'] === 'GET' && preg_match('~^/v3/payments/([\w-]+)$~', $path, $m) && isset($state['payments'][$m[1]])) {
         exit(json_encode($state['payments'][$m[1]]));
@@ -181,6 +204,20 @@ function mails(bool $owner = false): array
     }
     return $out;
 }
+/** Баланс комплекта из вкладки «Врачи»: подпись → значение («Начислено» => «1 500 ₽»). */
+function doctor_balance_of(string $page, int $kit): array
+{
+    if (!preg_match('~<details class="kit" id="kit-' . $kit . '".*?</details>\s*(?=<details class="kit"|</div>)~s', $page, $m) || !preg_match('~<dl class="kit__money">(.*?)</dl>~s', $m[0], $dl)) {
+        return [];
+    }
+    preg_match_all('~<dt>(.*?)</dt><dd>(.*?)</dd>~s', $dl[1], $pairs, PREG_SET_ORDER);
+    return array_column(array_map(fn($p) => [$p[1], trim(strip_tags($p[2]))], $pairs), 1, 0);
+}
+/** Код как отдельное число (а не часть версии файла вроде ?v=1797411086). */
+function has_code(string $html, string $code): bool
+{
+    return (bool) preg_match('/(?<!\d)' . $code . '(?!\d)/', $html);
+}
 function link_from(string $text): string
 {
     return preg_match('~(?<![/\w])bestoncolog\.ru(/parol/\?t=[0-9a-f]{64})~', $text, $m) ? $m[1] : '';
@@ -192,7 +229,11 @@ function site_links(string $s): bool
 }
 $db = new PDO("sqlite:$dir/data/site.sqlite", null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 // копия локальной базы могла прийти с комплектами врачей — тест начинает без них (промокоды выключены, пока комплектов нет)
-$db->exec('DROP TABLE IF EXISTS doctors; DROP TABLE IF EXISTS promo_attempts');
+$db->exec('DROP TABLE IF EXISTS doctors; DROP TABLE IF EXISTS promo_attempts; DROP TABLE IF EXISTS doctor_payouts');
+// и с пустыми заказами: тест считает их с №1 (в локальной базе бывают пробные оплаты)
+if ($db->query("SELECT 1 FROM sqlite_master WHERE name = 'orders'")->fetchColumn()) {
+    $db->exec("DELETE FROM orders; DELETE FROM sqlite_sequence WHERE name = 'orders'");
+}
 $q = fn(string $sql, array $args = []) => ($s = $db->prepare($sql)) && $s->execute($args) ? $s->fetchAll() : [];
 $order = fn(int $id) => $q('SELECT * FROM orders WHERE id = ?', [$id])[0] ?? null;
 $clientsBefore = (int) $q('SELECT COUNT(*) n FROM clients')[0]['n'];
@@ -441,7 +482,7 @@ $page = http('GET', '/admin/cena/', [], $adm)[2];
 check(str_contains($page, 'Цена, ₽') && str_contains($page, 'name="content[price][amount]"') && str_contains($page, 'name="content[promo][discount]"') && str_contains($page, 'name="content[promo][bonus]"'), 'вкладка «Цена»: цена, скидка по промокоду и бонус врачу');
 http('POST', '/admin/cena/', ['csrf' => $csrfOf($page), 'action' => 'save', 'content' => ['price' => ['amount' => 'abc']]], $adm);
 check(payment_amount() === 5000 && str_contains(http('GET', '/')[2], "5\u{A0}000\u{A0}₽"), 'неверная цена не сохраняется');
-http('POST', '/admin/cena/', ['csrf' => $csrfOf($page), 'action' => 'save', 'content' => ['price' => ['amount' => '7 490 ₽'], 'promo' => ['discount' => '1000', 'bonus' => '1500']]], $adm);
+http('POST', '/admin/cena/', ['csrf' => $csrfOf($page), 'action' => 'save', 'content' => ['price' => ['amount' => '7 490 ₽'], 'promo' => ['discount' => '1000', 'bonus' => '1500', 'deposit' => '4000', 'payout_min' => '5000']]], $adm);
 $home = http('GET', '/')[2];
 check(str_contains($home, "7\u{A0}490\u{A0}₽") && !str_contains($home, "5\u{A0}000\u{A0}₽"), '«7 490 ₽» из админки → на главной 7 490 ₽, старой цены нет');
 check(str_contains(http('GET', '/oplata/')[2], "Оплатить <span data-pay-amount>7\u{A0}490\u{A0}₽"), 'кнопка на форме оплаты — новая цена');
@@ -452,6 +493,11 @@ $req = api_state()['requests'][$n] ?? ['body' => []];
 check(($req['body']['amount'] ?? null) === ['value' => '7490.00', 'currency' => 'RUB'] && ($req['body']['receipt']['items'][0]['amount']['value'] ?? '') === '7490.00', 'ЮKassa получает 7490.00 — ту же цену, что на сайте, и в чеке тоже');
 
 echo "16. Врачи: комплекты кодов для типографии\n";
+// четырёхзначные коды, которых точно нет среди выпущенных, — для проверок неверного ввода и перебора
+$unusedCodes = static function () use ($q): array {
+    $taken = array_flip(array_merge(...array_map('array_values', $q('SELECT access_code, promo_code FROM doctors'))));
+    return array_values(array_filter(array_map('strval', range(1000, 9999)), fn($c) => !isset($taken[$c])));
+};
 check(!str_contains(http('GET', '/')[2], 'Скидка по промокоду') && !str_contains(http('GET', '/oplata/')[2], 'name="promo"'), 'пока комплектов нет — ни надписи о скидке, ни поля промокода');
 $page = http('GET', '/admin/vrachi/', [], $adm)[2];
 check(str_contains($page, 'Выпустить комплекты') && str_contains($page, 'Комплектов пока нет'), 'вкладка «Врачи»: выпуск комплектов, пока пусто');
@@ -479,15 +525,16 @@ $k5 = $q('SELECT * FROM doctors WHERE id = 5')[0];
 check($k5['name'] === 'Иванова Мария Петровна' && $k5['email'] === 'ivanova@test.ru' && doctor_status($k5) === 'выдан врачу', 'данные врача вписаны в комплект постфактум — «выдан врачу»');
 http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_save', 'id' => '5', 'name' => 'Иванова', 'email' => 'не почта'], $adm);
 check(str_contains(http('GET', '/admin/vrachi/', [], $adm)[2], 'Почта указана неверно') && $q('SELECT name FROM doctors WHERE id = 5')[0]['name'] === 'Иванова Мария Петровна', 'неверная почта — отказ, данные прежние');
-check(!str_contains(http('GET', '/')[2], 'Иванова') && !str_contains(http('GET', '/')[2], $k5['promo_code']), 'на сайте врачей не видно');
+$homeNow = http('GET', '/')[2];
+check(!str_contains($homeNow, 'Иванова') && !has_code($homeNow, $k5['promo_code']), 'на сайте врачей не видно');
 
 echo "17. Промокод для пациенток: скидка, оплата, бонус врачу\n";
 // цена из шага 15 — вернуть 5 000 ₽; скидка 1 000 и бонус 1 500 — по умолчанию
-http('POST', '/admin/cena/', ['csrf' => $csrfOf(http('GET', '/admin/cena/', [], $adm)[2]), 'action' => 'save', 'content' => ['price' => ['amount' => '5000'], 'promo' => ['discount' => '1000', 'bonus' => '1500']]], $adm);
+http('POST', '/admin/cena/', ['csrf' => $csrfOf(http('GET', '/admin/cena/', [], $adm)[2]), 'action' => 'save', 'content' => ['price' => ['amount' => '5000'], 'promo' => ['discount' => '1000', 'bonus' => '1500', 'deposit' => '4000', 'payout_min' => '5000']]], $adm);
 $db->exec('UPDATE orders SET created_at = created_at - 7200');
 $kit = $q('SELECT * FROM doctors WHERE id = 5')[0];
 $home = http('GET', '/')[2];
-check(str_contains($home, "Скидка по промокоду 1\u{A0}000\u{A0}₽") && !str_contains($home, $kit['promo_code']), 'главная: у цены «Скидка по промокоду 1 000 ₽», самих кодов нет');
+check(str_contains($home, "Скидка по промокоду 1\u{A0}000\u{A0}₽") && !has_code($home, $kit['promo_code']), 'главная: у цены «Скидка по промокоду 1 000 ₽», самих кодов нет');
 $form = http('GET', '/oplata/')[2];
 check(str_contains($form, 'name="promo"') && str_contains($form, 'value=""') && str_contains($form, "Оплатить <span data-pay-amount>5\u{A0}000\u{A0}₽"), 'форма: пустое поле промокода, к оплате 5 000 ₽');
 // QR: /?s=код → cookie и главная без кода в адресе; на оплате код уже стоит и сумма со скидкой
@@ -511,7 +558,7 @@ check(webhook($pid) === 200 && $order((int) $o['id'])['status'] === 'succeeded',
 $sale = mails(true);
 check(str_contains(end($sale)['text'] ?? '', "Промокод: {$kit['promo_code']} — комплект №5, скидка 1000 ₽, бонус врачу 1500 ₽"), 'письмо владельцу: промокод, комплект, скидка и бонус');
 $page = http('GET', '/admin/vrachi/', [], $adm)[2];
-check(str_contains($page, 'Оплат по промокоду: <strong>1</strong> · начислено бонусов: <strong>1' . "\u{A0}" . '500' . "\u{A0}₽"), 'вкладка «Врачи»: у комплекта №5 одна оплата и 1 500 ₽ бонусов');
+check((doctor_balance_of($page, 5)['Оплат по промокоду'] ?? '') === '1' && (doctor_balance_of($page, 5)['Начислено'] ?? '') === "1\u{A0}500\u{A0}₽", 'вкладка «Врачи»: у комплекта №5 одна оплата и 1 500 ₽ бонусов');
 check(str_contains(http('GET', '/admin/pokupateli/', [], $adm)[2], 'промокод ' . $kit['promo_code'] . ', комплект №5'), '«Покупатели», заказы: видно промокод и комплект');
 $r = $buyPromo('wrong@test.ru', '0000');
 check(str_contains($r[2], 'Такого промокода нет') && !$q('SELECT 1 FROM orders WHERE email = ?', ['wrong@test.ru']), 'неверный промокод — ошибка, заказ не создан');
@@ -519,27 +566,30 @@ $r = $buyPromo('plain@test.ru', '');
 $o2 = $q('SELECT * FROM orders WHERE email = ?', ['plain@test.ru'])[0] ?? [];
 check($r[0] === 303 && (int) ($o2['amount'] ?? 0) === 5000 && $o2['doctor_id'] === null && (int) $o2['bonus'] === 0, 'без промокода — 5 000 ₽, бонуса нет');
 // бонус и скидка из админки — только для новых заказов
-http('POST', '/admin/cena/', ['csrf' => $csrfOf(http('GET', '/admin/cena/', [], $adm)[2]), 'action' => 'save', 'content' => ['price' => ['amount' => '5000'], 'promo' => ['discount' => '500', 'bonus' => '2000']]], $adm);
+http('POST', '/admin/cena/', ['csrf' => $csrfOf(http('GET', '/admin/cena/', [], $adm)[2]), 'action' => 'save', 'content' => ['price' => ['amount' => '5000'], 'promo' => ['discount' => '500', 'bonus' => '2000', 'deposit' => '4000', 'payout_min' => '5000']]], $adm);
 check((int) $q('SELECT bonus FROM orders WHERE email = ?', ['promo@test.ru'])[0]['bonus'] === 1500 && str_contains(http('GET', '/')[2], "Скидка по промокоду 500\u{A0}₽"), 'новые суммы в админке: на сайте скидка 500 ₽, прошлый бонус остался 1 500');
-$r = http('POST', '/admin/cena/', ['csrf' => $csrfOf(http('GET', '/admin/cena/', [], $adm)[2]), 'action' => 'save', 'content' => ['price' => ['amount' => '5000'], 'promo' => ['discount' => '5000', 'bonus' => '1500']]], $adm);
+$r = http('POST', '/admin/cena/', ['csrf' => $csrfOf(http('GET', '/admin/cena/', [], $adm)[2]), 'action' => 'save', 'content' => ['price' => ['amount' => '5000'], 'promo' => ['discount' => '5000', 'bonus' => '1500', 'deposit' => '4000', 'payout_min' => '5000']]], $adm);
 check(str_contains($r[2], 'Скидка должна быть меньше цены') && str_contains(http('GET', '/')[2], "Скидка по промокоду 500\u{A0}₽"), 'админка: скидку не меньше цены не сохранить, прежняя 500 ₽ действует');
-http('POST', '/admin/cena/', ['csrf' => $csrfOf(http('GET', '/admin/cena/', [], $adm)[2]), 'action' => 'save', 'content' => ['price' => ['amount' => '5000'], 'promo' => ['discount' => '1000', 'bonus' => '1500']]], $adm);
+http('POST', '/admin/cena/', ['csrf' => $csrfOf(http('GET', '/admin/cena/', [], $adm)[2]), 'action' => 'save', 'content' => ['price' => ['amount' => '5000'], 'promo' => ['discount' => '1000', 'bonus' => '1500', 'deposit' => '4000', 'payout_min' => '5000']]], $adm);
 // ошибка в промокоде: сумма со скидкой не показывается, поле подсвечено
-$r = $buyPromo('typo@test.ru', '9999');
+$r = $buyPromo('typo@test.ru', $unusedCodes()[0]);
 check(str_contains($r[2], 'Такого промокода нет') && str_contains($r[2], 'data-promo-bad') && str_contains($r[2], "Оплатить <span data-pay-amount>5\u{A0}000\u{A0}₽") && !str_contains($r[2], '<p class="pay-promo__total" data-promo-total>'), 'неверный промокод: на кнопке полная цена, скидку не обещаем');
 // cookie с чужим или подделанным кодом: в поле не подставляется и стирается
-$r = http('GET', '/oplata/', [], ['bo_promo' => '9998']);
-check(str_contains($r[2], 'name="promo"') && !str_contains($r[2], 'value="9998"') && str_contains($r[1], 'bo_promo=deleted'), 'cookie с несуществующим кодом — поле пустое, cookie стёрта');
+$fake = $unusedCodes()[1];
+$r = http('GET', '/oplata/', [], ['bo_promo' => $fake]);
+check(str_contains($r[2], 'name="promo"') && !str_contains($r[2], 'value="' . $fake . '"') && str_contains($r[1], 'bo_promo=deleted'), 'cookie с несуществующим кодом — поле пустое, cookie стёрта');
 // перебор промокодов: 10 неверных за час с IP — дальше отказ даже для верного
 $db->exec('UPDATE orders SET created_at = created_at - 7200');
+$unused = $unusedCodes();
 for ($i = 0; $i < 9; $i++) {
-    $buyPromo('brute@test.ru', (string) (2000 + $i));
+    $buyPromo('brute@test.ru', $unused[$i]);
 }
 $r = $buyPromo('brute@test.ru', $kit['promo_code']);
 check(str_contains($r[2], 'Слишком много попыток ввести промокод') && !$q('SELECT 1 FROM orders WHERE email = ?', ['brute@test.ru']), 'перебор: после 10 неверных промокодов за час — отказ');
 $db->exec('DELETE FROM promo_attempts');
+$unused = $unusedCodes();
 for ($i = 0; $i < 10; $i++) {
-    http('GET', '/?s=' . (3000 + $i));
+    http('GET', '/?s=' . $unused[$i]);
 }
 $r = http('GET', '/?s=' . $kit['promo_code']);
 check(!isset($r[3]['bo_promo']), 'перебор через ссылку QR тоже считается: после 10 неверных верный код не запоминается');
@@ -556,7 +606,7 @@ check($r[0] === 200 && str_contains($r[2], 'value="' . $k6['access_code'] . '"')
 check(!str_contains(http('GET', '/')[2], '/vrach/'), 'на сайте ссылок на страницу врача нет');
 $r = $activate($k6['access_code'], 'doc@test.ru', ['personal' => '']);
 check(str_contains($r[2], 'согласие на обработку') && !$q('SELECT 1 FROM clients WHERE login = ?', ['doc@test.ru']), 'без согласия на ПДн — отказ');
-$r = $activate('9997', 'doc@test.ru');
+$r = $activate($unusedCodes()[2], 'doc@test.ru');
 check(str_contains($r[2], 'Такого кода нет') && !$q('SELECT 1 FROM clients WHERE login = ?', ['doc@test.ru']), 'неверный код врача — отказ');
 $r = $activate($k6['promo_code'], 'doc@test.ru');
 check(str_contains($r[2], 'Такого кода нет'), 'промокод пациенток как код врача не работает');
@@ -608,11 +658,109 @@ check($k6['access_code'] !== $oldCode && preg_match('/^[1-9]\d{3}$/D', $k6['acce
 check(str_contains($activate($oldCode, 'doc3@test.ru')[2], 'Такого кода нет'), 'старый код врача больше не действует');
 // перебор кодов врача — в общем лимите с промокодами
 $db->exec('DELETE FROM promo_attempts');
+$unused = $unusedCodes();
 for ($i = 0; $i < 10; $i++) {
-    $activate((string) (4000 + $i), 'brute@test.ru');
+    $activate($unused[$i], 'brute@test.ru');
 }
 $k7 = $q('SELECT * FROM doctors WHERE id = 7')[0];
 check(str_contains($activate($k7['access_code'], 'brute@test.ru')[2], 'Слишком много попыток') && $q('SELECT client_id FROM doctors WHERE id = 7')[0]['client_id'] === null, 'перебор кодов врача: после 10 неверных за час — отказ даже верному');
+$db->exec('DELETE FROM promo_attempts');
+
+echo "19. Депо и выплаты врачу\n";
+$db->exec('DELETE FROM promo_attempts');
+$k8 = $q('SELECT * FROM doctors WHERE id = 8')[0];
+// 6 оплат по промокоду комплекта №8: начислено 9 000 ₽, депо 4 000, к выплате 5 000 — врач в списке «К выплате»
+$sell = function (string $email) use ($buyPromo, $k8, $q, $db): array {
+    $db->exec('UPDATE orders SET created_at = created_at - 7200');
+    $buyPromo($email, $k8['promo_code']);
+    $o = $q('SELECT * FROM orders WHERE email = ? ORDER BY id DESC', [$email])[0];
+    api_set($o['payment_id'], ['status' => 'succeeded', 'paid' => true]);
+    webhook($o['payment_id']);
+    return $q('SELECT * FROM orders WHERE id = ?', [$o['id']])[0];
+};
+$sold = [];
+for ($i = 1; $i <= 5; $i++) {
+    $sold[] = $sell("pat$i@test.ru");
+}
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+$bal = doctor_balance_of($page, 8);
+check(($bal['Начислено'] ?? '') === "7\u{A0}500\u{A0}₽" && ($bal['В депо'] ?? '') === "4\u{A0}000\u{A0}₽" && ($bal['К выплате'] ?? '') === "3\u{A0}500\u{A0}₽" && !str_contains($page, 'href="#kit-8"'), '5 оплат: 7 500 ₽, в депо 4 000, к выплате 3 500 — ниже порога, в «К выплате» нет');
+$sold[] = $sell('pat6@test.ru');
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+$bal = doctor_balance_of($page, 8);
+check(($bal['Начислено'] ?? '') === "9\u{A0}000\u{A0}₽" && ($bal['К выплате'] ?? '') === "5\u{A0}000\u{A0}₽" && str_contains($page, 'href="#kit-8"'), '6 оплат: 9 000 ₽, к выплате 5 000 — врач в списке «К выплате»');
+$r = http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_payout', 'id' => '8', 'amount' => '6000', 'paid_on' => date('Y-m-d'), 'note' => ''], $adm);
+check(str_contains(http('GET', '/admin/vrachi/', [], $adm)[2], 'больше, чем сейчас к выплате') && !$q('SELECT 1 FROM doctor_payouts'), 'переплату не отметить: 6 000 > 5 000');
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_payout', 'id' => '8', 'amount' => '5 000', 'paid_on' => date('Y-m-d', strtotime('+1 day')), 'note' => ''], $adm);
+check(!$q('SELECT 1 FROM doctor_payouts'), 'дату из будущего не отметить');
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_payout', 'id' => '8', 'amount' => '5 000', 'paid_on' => date('Y-m-d'), 'note' => 'п/п 17'], $adm);
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+$bal = doctor_balance_of($page, 8);
+check(($bal['Выплачено'] ?? '') === "5\u{A0}000\u{A0}₽" && ($bal['В депо'] ?? '') === "4\u{A0}000\u{A0}₽" && ($bal['К выплате'] ?? '') === "0\u{A0}₽" && !str_contains($page, 'href="#kit-8"') && str_contains($page, 'п/п 17'), 'перевод 5 000 отмечен: выплачено 5 000, в депо 4 000, к выплате 0, из списка ушёл');
+echo "20. Возврат денег покупателю\n";
+$o6 = $sold[5];
+$r = http('GET', '/admin/pokupateli/?vozvrat=' . $o6['id'], [], $adm);
+$income = intdiv(400000 * 965, 1000); // 3 860,00 ₽ после комиссии 3,5%
+check(str_contains($r[2], 'Возврат по заказу №' . $o6['id']) && str_contains($r[2], "3\u{A0}860\u{A0}₽") && str_contains($r[2], "140\u{A0}₽") && str_contains($r[2], 'name="expect" value="' . $income . '"'), 'расчёт возврата: 4 000 − комиссия 140 = 3 860 ₽');
+$csrfR = $csrfOf($r[2]);
+$pat6 = $q('SELECT * FROM clients WHERE login = ?', ['pat6@test.ru'])[0];
+$pat6Auth = http('POST', '/vhod/', ['login' => 'pat6@test.ru', 'password' => 'x'], [], $origin);
+http('POST', '/admin/pokupateli/', ['csrf' => $csrfR, 'action' => 'refund', 'id' => $o6['id'], 'expect' => '100'], $adm);
+check($q('SELECT refund_status FROM orders WHERE id = ?', [$o6['id']])[0]['refund_status'] === null && !(api_state()['refunds'] ?? []), 'сумма не та, что видел админ, — возврат не делается');
+api_set($o6['payment_id'], ['refund_mode' => 'down']);
+http('POST', '/admin/pokupateli/', ['csrf' => $csrfR, 'action' => 'refund', 'id' => $o6['id'], 'expect' => (string) $income], $adm);
+$st = $q('SELECT * FROM orders WHERE id = ?', [$o6['id']])[0];
+check($st['refund_status'] === 'pending' && $st['refunded_at'] === null && str_contains(http('GET', '/admin/pokupateli/', [], $adm)[2], 'повторить возврат'), 'ЮKassa не ответила — возврат «в процессе», можно повторить');
+api_set($o6['payment_id'], ['refund_mode' => 'succeeded']);
+http('POST', '/admin/pokupateli/', ['csrf' => $csrfR, 'action' => 'refund', 'id' => $o6['id'], 'expect' => (string) $income], $adm);
+http('POST', '/admin/pokupateli/', ['csrf' => $csrfR, 'action' => 'refund', 'id' => $o6['id'], 'expect' => (string) $income], $adm);
+$st = $q('SELECT * FROM orders WHERE id = ?', [$o6['id']])[0];
+$refunds = api_state()['refunds'] ?? [];
+$ref = array_values($refunds)[0] ?? [];
+check(count($refunds) === 1 && ($ref['amount']['value'] ?? '') === '3860.00' && $st['refunded_at'] !== null && $st['status'] === 'succeeded', 'повтор с тем же ключом и второй клик — один возврат на 3 860,00 ₽');
+check(($ref['receipt']['items'][0]['amount']['value'] ?? '') === '3860.00' && ($ref['receipt']['customer']['email'] ?? '') === 'pat6@test.ru', 'частичный возврат — с чеком возврата на 3 860 ₽ на почту покупателя');
+check(!client_has_access($q('SELECT * FROM clients WHERE id = ?', [$pat6['id']])[0]), 'доступ покупателя закрыт');
+check(webhook($o6['payment_id']) === 200 && !client_has_access($q('SELECT * FROM clients WHERE id = ?', [$pat6['id']])[0]), 'повторное уведомление ЮKassa об оплате доступ не открывает');
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+$bal = doctor_balance_of($page, 8);
+check(($bal['Начислено'] ?? '') === "7\u{A0}500\u{A0}₽" && str_contains($bal['Оплат по промокоду'] ?? '', '5') && str_contains($bal['Оплат по промокоду'] ?? '', 'возвратов 1') && ($bal['В депо'] ?? '') === "2\u{A0}500\u{A0}₽", 'бонус снят: начислено 7 500, после выплаты 5 000 в депо осталось 2 500');
+$cl = http('GET', '/admin/pokupateli/', [], $adm)[2];
+check(str_contains($cl, "возврат 3\u{A0}860\u{A0}₽") && !str_contains($cl, 'vozvrat=' . $o6['id'] . '#'), '«Заказы»: возврат отмечен, кнопки возврата больше нет');
+check(str_contains(http('GET', '/admin/pokupateli/?vozvrat=' . $o6['id'], [], $adm)[2], 'уже возвращены'), 'второй возврат по заказу — отказ');
+// отказ ЮKassa: доступ и бонус не трогаются
+$o5 = $sold[4];
+api_set($o5['payment_id'], ['refund_mode' => 'canceled']);
+http('POST', '/admin/pokupateli/', ['csrf' => $csrfR, 'action' => 'refund', 'id' => $o5['id'], 'expect' => (string) $income], $adm);
+$st = $q('SELECT * FROM orders WHERE id = ?', [$o5['id']])[0];
+check($st['refund_status'] === 'canceled' && $st['refunded_at'] === null && client_has_access($q('SELECT * FROM clients WHERE login = ?', ['pat5@test.ru'])[0]) && str_contains(http('GET', '/admin/pokupateli/', [], $adm)[2], 'не хватает денег'), 'ЮKassa отклонила возврат — доступ и бонус на месте, причина показана');
+api_set($o5['payment_id'], ['refund_mode' => 'succeeded']);
+http('POST', '/admin/pokupateli/', ['csrf' => $csrfR, 'action' => 'refund', 'id' => $o5['id'], 'expect' => (string) $income], $adm);
+$bal = doctor_balance_of(http('GET', '/admin/vrachi/', [], $adm)[2], 8);
+check($q('SELECT refunded_at FROM orders WHERE id = ?', [$o5['id']])[0]['refunded_at'] !== null && ($bal['Начислено'] ?? '') === "6\u{A0}000\u{A0}₽" && ($bal['В депо'] ?? '') === "1\u{A0}000\u{A0}₽", 'после отказа возврат можно сделать снова; второй возврат: начислено 6 000, депо 1 000');
+// возврат без промокода — бонусов не касается
+$plain = $q('SELECT * FROM orders WHERE email = ?', ['plain@test.ru'])[0];
+api_set($plain['payment_id'], ['status' => 'succeeded', 'paid' => true]);
+webhook($plain['payment_id']);
+$r = http('GET', '/admin/pokupateli/?vozvrat=' . $plain['id'], [], $adm);
+check(str_contains($r[2], "4\u{A0}825\u{A0}₽") && !str_contains($r[2], 'Бонус врача'), 'заказ без промокода: 5 000 − 175 = 4 825 ₽, про бонус ни слова');
+check(str_contains(http('GET', '/oplata/?zakaz=' . $o6['id'], [], [])[2], 'другом браузере'), 'страница заказа в чужом браузере не раскрывает возврат');
+echo "21. Завершение сотрудничества\n";
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_end', 'id' => '8', 'end' => '1'], $adm);
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+$bal = doctor_balance_of($page, 8);
+check(($bal['В депо'] ?? '') === "0\u{A0}₽" && ($bal['К выплате'] ?? '') === "1\u{A0}000\u{A0}₽" && str_contains($page, 'href="#kit-8"') && str_contains($page, 'Сотрудничество завершено'), 'завершено: депо 1 000 ушло «к выплате», врач в списке');
+$db->exec('DELETE FROM promo_attempts');
+check(str_contains($buyPromo('after@test.ru', $k8['promo_code'])[2], 'Такого промокода нет'), 'промокод завершённого врача не действует');
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_payout', 'id' => '8', 'amount' => '1000', 'paid_on' => date('Y-m-d'), 'note' => 'депо'], $adm);
+$bal = doctor_balance_of(http('GET', '/admin/vrachi/', [], $adm)[2], 8);
+check(($bal['Выплачено'] ?? '') === "6\u{A0}000\u{A0}₽" && ($bal['К выплате'] ?? '') === "0\u{A0}₽", 'депо выплачено: всего выплачено 6 000 = начислено 6 000');
+$pid = (int) $q('SELECT id FROM doctor_payouts WHERE note = ?', ['депо'])[0]['id'];
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_payout_delete', 'payout' => (string) $pid], $adm);
+check(!$q('SELECT 1 FROM doctor_payouts WHERE id = ?', [$pid]) && (doctor_balance_of(http('GET', '/admin/vrachi/', [], $adm)[2], 8)['К выплате'] ?? '') === "1\u{A0}000\u{A0}₽", 'ошибочную выплату можно удалить — сумма снова к выплате');
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_end', 'id' => '8', 'end' => '0'], $adm);
+$db->exec('DELETE FROM promo_attempts');
+check($q('SELECT ended_at FROM doctors WHERE id = 8')[0]['ended_at'] === null && !str_contains($buyPromo('again@test.ru', $k8['promo_code'])[2], 'Такого промокода нет'), 'возобновили — промокод снова действует');
 $db->exec('DELETE FROM promo_attempts');
 
 check(!preg_match('/(Fatal|Warning|Deprecated)/', (string) file_get_contents("$dir/site.log")), 'в логе сайта нет ошибок PHP');

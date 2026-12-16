@@ -1036,29 +1036,272 @@ textarea.field__input {
 }
 
 /* карточка комплекта: два «билета» — код врача и промокод — с QR и крупным кодом */
+/* комплекты — свёрнутые строки, подробности по клику */
+.kits {
+  gap: 6px;
+}
+
 .kit {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+/* по ссылке #kit-N комплект прокручивается под шапку, а не за неё */
+.kit {
+  scroll-margin-top: 90px;
+}
+
+/* открытый комплект: бирюзовый фон, рамка и полоса слева — сразу видно, какой раскрыт */
+.kit[open] {
+  border-color: var(--accent);
+  background: #eaf7f6;
+  box-shadow:
+    inset 4px 0 0 var(--accent-dark),
+    0 8px 24px rgba(16, 74, 80, 0.12);
+  margin: 6px 0;
+}
+
+.kit[open] > .kit__row {
+  background: rgba(44, 179, 176, 0.16);
+  border-radius: 11px 11px 0 0;
+}
+
+.kit[open] > .kit__row .kit__num,
+.kit[open] > .kit__row > svg {
+  color: var(--accent-dark);
+}
+
+.kit[open] .kit__body {
+  border-top-color: rgba(44, 179, 176, 0.35);
+}
+
+/* поля и билеты внутри — белые, чтобы читались на цветном фоне */
+.kit[open] .kit__body .field__input {
+  background: #fff;
+}
+
+.kit__row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-content: stretch; /* у .buyer space-between — в сетке он сжал бы колонку до содержимого */
+  grid-template-columns: 52px minmax(0, 1fr) 100px 120px 90px 90px 18px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.kit__row::-webkit-details-marker {
+  display: none;
+}
+
+.kit__row:hover {
+  background: rgba(44, 179, 176, 0.05);
+}
+
+.kit__row:focus-visible {
+  outline: 3px solid var(--accent-dark);
+  outline-offset: -3px;
+  border-radius: 12px;
+}
+
+.kit__row > svg {
+  color: var(--muted);
+  transition: transform 0.2s;
+}
+
+.kit[open] .kit__row > svg {
+  transform: rotate(180deg);
+}
+
+.kit__num {
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.kit__who {
+  min-width: 0;
+}
+
+.kit__who strong,
+.kit__who small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.kit__who small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.kit__nobody {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.kit__status {
+  justify-self: start;
+  white-space: nowrap;
+}
+
+.kit__status--given {
+  color: #8a5a00;
+  background: rgba(226, 160, 40, 0.14);
+}
+
+.kit__status--ended {
+  color: var(--muted);
+  background: rgba(90, 106, 107, 0.12);
+}
+
+/* пара кодов: бирюзовый — код врача, тёплый — промокод (как в QR-билетах ниже) */
+.kit__pair {
+  display: inline-flex;
+  gap: 4px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.kit__pair > span {
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.kit__pair-doc {
+  color: var(--accent-dark);
+  background: rgba(44, 179, 176, 0.12);
+}
+
+.kit__pair-pat {
+  color: #b3612f;
+  background: rgba(226, 146, 95, 0.14);
+}
+
+.kit__stat {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.kit__due {
+  justify-self: end;
+  font-weight: 700;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.kit__due--now {
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: #fff;
+  background: var(--accent-dark);
+}
+
+.kit__body {
+  display: grid;
   gap: 14px;
-}
-
-.kit__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px 16px;
-}
-
-.kit__head .buyer__name {
-  margin: 0;
+  padding: 4px 16px 16px;
+  border-top: 1px solid var(--line);
 }
 
 .kit__date {
-  margin: 0;
+  margin: 10px 0 0;
   font-size: 13px;
   color: var(--muted);
+}
+
+.kits__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.kits__tools .buyers__search {
+  flex: 1 1 280px;
+  margin: 0;
+}
+
+.kits__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kits__filter {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: #fff;
+  cursor: pointer;
+}
+
+.kits__filter span {
+  color: var(--muted);
+}
+
+.kits__filter[aria-pressed="true"] {
+  border-color: var(--accent-dark);
+  color: #fff;
+  background: var(--accent-dark);
+}
+
+.kits__filter[aria-pressed="true"] span {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.kits__legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.kits__legend .kit__pair {
+  font-family: inherit;
+  font-weight: 600;
+}
+
+@media (max-width: 900px) {
+  .kit__row {
+    grid-template-columns: 44px minmax(0, 1fr) auto 18px;
+  }
+
+  .kit__stat {
+    display: none;
+  }
+
+  .kit__status {
+    grid-column: 2;
+    grid-row: 3;
+  }
+
+  .kit__pair {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .kit__due {
+    grid-column: 3;
+    grid-row: 1 / span 3;
+  }
+
+  .kit__row > svg {
+    grid-column: 4;
+    grid-row: 1 / span 3;
+  }
+
+  .kit__num {
+    grid-row: 1 / span 3;
+    align-self: start;
+  }
 }
 
 .kit__codes {
@@ -1247,4 +1490,192 @@ a.admin-btn {
 
 a.buyer__status {
   text-decoration: none;
+}
+
+/* «К выплате»: врачи, кому пора переводить */
+.payouts {
+  display: grid;
+  gap: 8px;
+}
+
+.payouts__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.payouts__row:hover {
+  border-color: var(--accent);
+}
+
+.payouts__row small {
+  display: block;
+  color: var(--muted);
+}
+
+.payouts__sum {
+  flex: none;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--accent-dark);
+}
+
+/* баланс врача в комплекте */
+.kit__money {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.kit__money div {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(44, 179, 176, 0.07);
+}
+
+.kit__money dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.kit__money dd {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.kit__money dd small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.kit__money-due--now {
+  background: rgba(44, 179, 176, 0.2) !important;
+  outline: 1px solid var(--accent);
+}
+
+.kit__warn {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  font-size: 13px;
+  color: #a2431f;
+}
+
+.kit__payouts {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.kit__payouts summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.kit__payout-form {
+  display: grid;
+  grid-template-columns: 140px 170px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin: 12px 0 6px;
+}
+
+.kit__payout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px dashed var(--line);
+  font-size: 14px;
+}
+
+.kit__end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.kit__ended {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+/* возврат: расчёт и подтверждение */
+.refund {
+  border: 1px solid var(--accent);
+}
+
+.refund__who {
+  margin: 0 0 14px;
+  color: var(--muted);
+}
+
+.refund__calc {
+  display: grid;
+  gap: 6px;
+  max-width: 460px;
+  margin: 0 0 14px;
+}
+
+.refund__calc div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.refund__calc dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.refund__total {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 18px;
+}
+
+.refund__total dd {
+  color: var(--accent-dark);
+  font-weight: 800;
+}
+
+.refund__then {
+  margin: 0 0 16px;
+  padding-left: 18px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.refund form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.clients__refund {
+  color: var(--accent-dark);
+  font-weight: 600;
+}
+
+@media (max-width: 800px) {
+  .kit__money {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .kit__payout-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
