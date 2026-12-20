@@ -1,7 +1,7 @@
 <?php
 /* вкладка «Покупатели»: свои формы на каждую строку, поэтому не внутри формы редактора */
 $clients = client_list();
-$orders = payment_db()->query('SELECT id, created_at, email, name, amount, status, payment_id, mailed, client_id, promo_code, doctor_id, discount, refund_status, refund_kopecks, refunded_at FROM orders ORDER BY id DESC LIMIT 300')->fetchAll();
+$orders = payment_db()->query('SELECT id, created_at, email, name, amount, status, payment_id, mailed, client_id, promo_code, doctor_id, discount, refund_status, refund_id, refund_kopecks, refunded_at FROM orders ORDER BY id DESC LIMIT 300')->fetchAll();
 $paidTotal = array_sum(array_column($clients, 'paid_sum'));
 $statuses = ['succeeded' => 'оплачен', 'pending' => 'ждёт оплаты', 'canceled' => 'не оплачен', 'error' => 'платёж не создан', 'new' => 'не дошёл до оплаты'];
 ?>
@@ -13,11 +13,15 @@ $statuses = ['succeeded' => 'оплачен', 'pending' => 'ждёт оплат�
 <p class="alert alert--error" role="alert"><?= e($flashError) ?></p>
 <?php endif; ?>
 <?php if ($refundView): ?>
-<?php [$ro, $calc, $rerr, $retry] = $refundView; ?>
+<?php [$ro, $calc, $rerr, $retry] = $refundView; $processing = $retry && $ro['refund_id'] !== null; ?>
 <section class="panel refund" id="refund">
 <h2 class="panel__title">Возврат по заказу №<?= (int) $ro['id'] ?></h2>
 <p class="refund__who"><?= e($ro['email']) ?><?= $ro['name'] !== '' ? ' (' . e($ro['name']) . ')' : '' ?> · оплачен <?= date('d.m.Y', (int) $ro['created_at']) ?><?= $ro['promo_code'] !== null ? ' · промокод ' . e($ro['promo_code']) . ', комплект №' . (int) $ro['doctor_id'] : '' ?></p>
-<?php if ($rerr !== null): ?>
+<?php if ($processing): ?>
+<p class="alert alert--ok" role="status"><?= e(refund_status_text((int) $ro['id'], 'pending')) ?></p>
+<a class="admin-btn admin-btn--soft" href="<?= ADMIN_URL ?>pokupateli/?vozvrat=<?= (int) $ro['id'] ?>#refund"><?= icon('refresh-cw', '', 18) ?>Проверить снова</a>
+<a class="admin-btn admin-btn--ghost" href="<?= ADMIN_URL ?>pokupateli/#orders">Назад к заказам</a>
+<?php elseif ($rerr !== null): ?>
 <p class="alert alert--error" role="alert"><?= e($rerr) ?></p>
 <a class="admin-btn admin-btn--soft" href="<?= ADMIN_URL ?>pokupateli/#orders">Назад к заказам</a>
 <?php else: ?>
@@ -45,7 +49,7 @@ $statuses = ['succeeded' => 'оплачен', 'pending' => 'ждёт оплат�
 <?php endif; ?>
 <section class="panel" id="clients">
 <h2 class="panel__title">Покупатели <span class="badge badge--muted"><?= count($clients) ?></span><?php if ($paidTotal): ?> <span class="panel__sum">оплачено всего: <?= number_format((int) $paidTotal, 0, ',', "\u{A0}") ?>&nbsp;₽</span><?php endif; ?></h2>
-<p class="field__hint">Покупатель появляется здесь сам после оплаты, логин — его почта. «Новый пароль» придумывает пароль (или ставит ваш), отправляет покупателю письмо с логином и паролем и показывает пароль вам один раз; старый пароль и входы на всех устройствах перестают действовать. «Закрыть доступ» — например, после возврата денег в кабинете ЮKassa.</p>
+<p class="field__hint">Покупатель появляется здесь сам после оплаты, логин — его почта. «Новый пароль» придумывает пароль (или ставит ваш), отправляет покупателю письмо с логином и паролем и показывает пароль вам один раз; старый пароль и входы на всех устройствах перестают действовать. «Закрыть доступ» — если доступ нужно отключить без возврата денег. Деньги возвращайте кнопкой «возврат» у заказа ниже: она закрывает доступ и снимает бонус врача (возврат, сделанный в кабинете ЮKassa, сайт тоже отметит — по уведомлению ЮKassa).</p>
 <?php if (!$clients): ?>
 <p class="moderation__empty">Покупателей пока нет.</p>
 <?php else: ?>
@@ -99,7 +103,7 @@ $statuses = ['succeeded' => 'оплачен', 'pending' => 'ждёт оплат�
 <?php else: ?>
 <div class="clients">
 <?php foreach ($orders as $o): ?>
-<p class="clients__row" id="order-<?= (int) $o['id'] ?>">№<?= (int) $o['id'] ?> · <?= date('d.m.Y H:i', (int) $o['created_at']) ?> · <?= e($o['email']) ?><?= $o['name'] !== '' ? ' (' . e($o['name']) . ')' : '' ?> · <?= (int) $o['amount'] ?>&nbsp;₽<?= $o['promo_code'] !== null ? ' (промокод ' . e($o['promo_code']) . ', комплект №' . (int) $o['doctor_id'] . ', скидка ' . (int) $o['discount'] . '&nbsp;₽)' : '' ?> · <?= $o['status'] === 'succeeded' ? 'оплачен' . ($o['mailed'] ? ', письмо ушло' : ', <span class="clients__off">письмо не ушло</span>') : '<span class="clients__off">' . e($statuses[$o['status']] ?? $o['status']) . '</span>' ?><?= $o['payment_id'] ? ' · <code>' . e((string) $o['payment_id']) . '</code>' : '' ?><?php if ($o['refunded_at'] !== null): ?> · <span class="clients__off">возврат <?= e(rub_kopecks((int) $o['refund_kopecks'])) ?> <?= date('d.m.Y', (int) $o['refunded_at']) ?><?= $o['refund_status'] === 'pending' ? ', обрабатывается' : '' ?></span><?php elseif ($o['status'] === 'succeeded' && $o['payment_id']): ?> · <a class="clients__refund" href="<?= ADMIN_URL ?>pokupateli/?vozvrat=<?= (int) $o['id'] ?>#refund"><?= $o['refund_status'] === 'pending' ? 'повторить возврат' : 'возврат' ?></a><?php endif; ?></p>
+<p class="clients__row" id="order-<?= (int) $o['id'] ?>">№<?= (int) $o['id'] ?> · <?= date('d.m.Y H:i', (int) $o['created_at']) ?> · <?= e($o['email']) ?><?= $o['name'] !== '' ? ' (' . e($o['name']) . ')' : '' ?> · <?= (int) $o['amount'] ?>&nbsp;₽<?= $o['promo_code'] !== null ? ' (промокод ' . e($o['promo_code']) . ', комплект №' . (int) $o['doctor_id'] . ', скидка ' . (int) $o['discount'] . '&nbsp;₽)' : '' ?> · <?= $o['status'] === 'succeeded' ? 'оплачен' . ($o['mailed'] ? ', письмо ушло' : ', <span class="clients__off">письмо не ушло</span>') : '<span class="clients__off">' . e($statuses[$o['status']] ?? $o['status']) . '</span>' ?><?= $o['payment_id'] ? ' · <code>' . e((string) $o['payment_id']) . '</code>' : '' ?><?php if ($o['refunded_at'] !== null): ?> · <span class="clients__off">возврат <?= e(rub_kopecks((int) $o['refund_kopecks'])) ?> <?= date('d.m.Y', (int) $o['refunded_at']) ?></span><?php elseif ($o['status'] === 'succeeded' && $o['payment_id']): ?> · <a class="clients__refund" href="<?= ADMIN_URL ?>pokupateli/?vozvrat=<?= (int) $o['id'] ?>#refund"><?= $o['refund_status'] === 'pending' ? ($o['refund_id'] !== null ? 'возврат обрабатывается — проверить' : 'повторить возврат') : 'возврат' ?></a><?php endif; ?></p>
 <?php endforeach; ?>
 </div>
 <?php endif; ?>

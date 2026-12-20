@@ -70,29 +70,36 @@ function client_login(string $login, string $password): ?string
     $db->prepare('DELETE FROM client_attempts WHERE at < ?')->execute([time() - CLIENT_LOGIN_WINDOW]);
     $q = $db->prepare('SELECT COUNT(*) FROM client_attempts WHERE ip = ?');
     $q->execute([$ip]);
-    if ($q->fetchColumn() >= CLIENT_LOGIN_LIMIT) {
+    $attempts = $q->fetchColumn();
+    $q->closeCursor(); // незакрытое чтение мешает соседним входам взять запись (db_immediate): SQLite отказывает сразу, без ожидания
+    if ($attempts >= CLIENT_LOGIN_LIMIT) {
         return 'Слишком много попыток входа. Попробуйте через 15 минут.';
     }
     $q = $db->prepare('SELECT * FROM clients WHERE login = ? OR (email <> \'\' AND email = ? COLLATE NOCASE)');
     $q->execute([$login, $login]);
     $client = $q->fetch();
+    $q->closeCursor();
     if (!$client || !password_verify($password, $client['password_hash'])) {
         $db->prepare('INSERT INTO client_attempts (ip, at) VALUES (?, ?)')->execute([$ip, time()]);
         return 'Неверный логин или пароль.';
     }
-    $db->prepare('DELETE FROM client_attempts WHERE ip = ?')->execute([$ip]);
-    $db->prepare('DELETE FROM client_tokens WHERE expires < ?')->execute([time()]);
-    // врач — не больше DOCTOR_DEVICES входов сразу (doctors.php); ponytail: два входа в одну секунду могут дать +1 устройство
-    if (!doctor_device_free((int) $client['id'])) {
-        return DOCTOR_DEVICES_ERROR;
-    }
     $token = bin2hex(random_bytes(32));
     $expires = time() + CLIENT_REMEMBER;
-    // Пароль мог измениться, пока запрос проверял предыдущий хеш.
-    $insert = $db->prepare('INSERT INTO client_tokens (token_hash, client_id, expires) SELECT ?, id, ? FROM clients WHERE id = ? AND password_hash = ?');
-    $insert->execute([hash('sha256', $token), $expires, $client['id'], $client['password_hash']]);
-    if ($insert->rowCount() !== 1) {
-        return 'Пароль изменился. Войдите с новым паролем.';
+    // врач — не больше DOCTOR_DEVICES входов сразу (doctors.php): проверка и запись одним блоком, параллельные входы ждут друг друга.
+    // Все записи входа — внутри блока: запись вне его после чтения дала бы взаимную блокировку SQLite (ошибка сразу, без ожидания)
+    $error = db_immediate($db, function () use ($db, $client, $token, $expires, $ip): ?string {
+        $db->prepare('DELETE FROM client_attempts WHERE ip = ?')->execute([$ip]);
+        $db->prepare('DELETE FROM client_tokens WHERE expires < ?')->execute([time()]);
+        if (!doctor_device_free((int) $client['id'])) {
+            return DOCTOR_DEVICES_ERROR;
+        }
+        // пароль мог измениться, пока запрос проверял предыдущий хеш
+        $insert = $db->prepare('INSERT INTO client_tokens (token_hash, client_id, expires) SELECT ?, id, ? FROM clients WHERE id = ? AND password_hash = ?');
+        $insert->execute([hash('sha256', $token), $expires, $client['id'], $client['password_hash']]);
+        return $insert->rowCount() === 1 ? null : 'Пароль изменился. Войдите с новым паролем.';
+    });
+    if ($error !== null) {
+        return $error;
     }
     client_cookie($token, $expires);
     return null;

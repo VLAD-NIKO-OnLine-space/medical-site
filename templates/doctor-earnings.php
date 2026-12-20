@@ -46,7 +46,7 @@ foreach ($history as $h) {
 <p class="earnings__label">К выплате</p>
 <p class="earnings__sum"><?= e(rub($b['due'])) ?></p>
 <?php if ($b['ended']): ?>
-<p class="earnings__note"><?= icon('circle-check', '', 18) ?><?= e(typo('Сотрудничество завершено — переведём весь остаток, включая депо.')) ?></p>
+<p class="earnings__note"><?= icon('circle-check', '', 18) ?><?= e(typo($b['due'] > 0 ? 'Сотрудничество завершено — переведём весь остаток, включая депо.' : 'Сотрудничество завершено, всё начисленное переведено.')) ?></p>
 <?php elseif ($b['payout_now']): ?>
 <p class="earnings__note"><?= icon('circle-check', '', 18) ?><?= e(typo('Сумма набралась — переведём её в ближайшее время.')) ?></p>
 <?php else: ?>
@@ -73,10 +73,10 @@ foreach ($history as $h) {
 <details class="earnings__how">
 <summary><?= icon('info', '', 18) ?>Как это работает<span class="earnings__how-arrow"><?= icon('chevron-down', '', 18) ?></span></summary>
 <ol class="earnings__steps">
-<li><strong><?= e(rub($bonus)) ?></strong><span><?= e(typo('за каждую оплату по вашему промокоду')) ?></span></li>
+<li><strong><?= e(rub($bonus)) ?></strong><span><?= e(typo('за каждую оплату по вашему промокоду — по ставке на день оплаты')) ?></span></li>
 <li><strong><?= e(rub($deposit)) ?></strong><span><?= e(typo('остаются в депо на случай возврата денег покупательнице — переводим, когда сотрудничество завершается')) ?></span></li>
 <li><strong>от <?= e(rub($min)) ?></strong><span><?= e(typo('сверх депо — переводим вам')) ?></span></li>
-<li><strong>−<?= e(rub($bonus)) ?></strong><span><?= e(typo('если покупательница вернула деньги, бонус за эту оплату снимается')) ?></span></li>
+<li><strong>−&thinsp;бонус</strong><span><?= e(typo('если покупательница вернула деньги, бонус за эту оплату снимается')) ?></span></li>
 </ol>
 </details>
 <?php if ($groups): ?>

@@ -311,6 +311,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $id = (int) ($_POST['id'] ?? 0);
         doctor_reset_devices($id) ? $_SESSION['flash'] = "Комплект №$id: устройства врача сброшены — он войдёт заново по почте и паролю." : $_SESSION['flash_error'] = "Комплект №$id: доступ врача не активирован.";
         admin_redirect(ADMIN_URL . "vrachi/#kit-$id");
+    } elseif ($action === 'doctor_unlink' && isset($_SESSION['admin'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $login = doctor_unlink($id);
+        $login !== null
+            ? $_SESSION['flash'] = "Комплект №$id: аккаунт $login отвязан, его доступ закрыт. Выдайте врачу новый код — старый мог узнать посторонний."
+            : $_SESSION['flash_error'] = "Комплект №$id: доступ врача не активирован.";
+        admin_redirect(ADMIN_URL . "vrachi/#kit-$id");
     } elseif ($action === 'doctor_code' && isset($_SESSION['admin'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $code = doctor_new_access_code($id);
@@ -399,6 +406,12 @@ if ($group === 'clients' && isset($_GET['vozvrat'])) {
     $q = payment_db()->prepare('SELECT * FROM orders WHERE id = ?');
     $q->execute([(int) $_GET['vozvrat']]);
     $o = $q->fetch();
+    // возврат в обработке у ЮKassa — сначала сверить: мог пройти или отмениться
+    if ($o && $o['refund_status'] === 'pending' && $o['refund_id'] !== null && $o['refunded_at'] === null) {
+        refund_check($o);
+        $q->execute([(int) $_GET['vozvrat']]);
+        $o = $q->fetch();
+    }
     if ($o) {
         $retry = $o['refund_status'] === 'pending' && $o['refunded_at'] === null;
         $refundView = $retry ? [$o, ['income' => (int) $o['refund_kopecks'], 'paid' => (int) $o['amount'] * 100, 'fee' => (int) $o['amount'] * 100 - (int) $o['refund_kopecks']], null, true] : [$o, ...refund_preview($o), false];

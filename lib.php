@@ -345,6 +345,7 @@ function db(): PDO
     $pdo = new PDO('sqlite:' . $dir . '/site.sqlite', null, null, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_TIMEOUT => 10, // занята соседним запросом — ждать до 10 с, а не отвечать ошибкой
     ]);
     $pdo->exec('CREATE TABLE IF NOT EXISTS content (block TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at TEXT NOT NULL)');
     $pdo->exec('CREATE TABLE IF NOT EXISTS admins (login TEXT PRIMARY KEY, password_hash TEXT NOT NULL)');
@@ -352,6 +353,27 @@ function db(): PDO
     // отзывы с сайта ждут проверки здесь; после публикации или удаления строка стирается
     $pdo->exec('CREATE TABLE IF NOT EXISTS review_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, author TEXT NOT NULL, rating INTEGER NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL, ip TEXT NOT NULL)');
     return $pdo;
+}
+
+/** Блок записей, который нельзя прервать соседним запросом: BEGIN IMMEDIATE сразу берёт блокировку записи
+ * (обычная транзакция SQLite берёт её только на первой записи — две проверки «сколько уже есть» проходили бы обе).
+ * Перед вызовом у соединения не должно быть незакрытых чтений: после fetch() или fetchColumn() вызвать closeCursor().
+ * Иначе SQLite отдаёт «database is locked» соседям сразу, не дожидаясь таймаута.
+ * $fn вернула значение — коммит; бросила DomainException — откат, вернётся текст исключения; иное исключение — откат и дальше. */
+function db_immediate(PDO $db, callable $fn): mixed
+{
+    $db->exec('BEGIN IMMEDIATE');
+    try {
+        $result = $fn();
+        $db->exec('COMMIT');
+        return $result;
+    } catch (DomainException $e) {
+        $db->exec('ROLLBACK');
+        return $e->getMessage();
+    } catch (Throwable $e) {
+        $db->exec('ROLLBACK');
+        throw $e;
+    }
 }
 
 function schema(): array
@@ -407,7 +429,8 @@ function render(string $file, string $url): string
     $page = ['title' => '', 'description' => '', 'styles' => [], 'scripts' => []];
     // страницы зависят от того, вошёл ли клиент: браузер каждый раз сверяется с сервером, прокси не хранят
     if (!headers_sent() && PHP_SAPI !== 'cli') {
-        header('Cache-Control: private, no-cache');
+        // где на экране бывает пароль или личные данные — не хранить совсем (кнопка «Назад» не покажет пароль снова)
+        header(in_array($url, ['/vrach/', '/oplata/', '/parol/', '/kabinet/', '/vhod/'], true) ? 'Cache-Control: no-store' : 'Cache-Control: private, no-cache');
         header('Vary: Cookie');
     }
     ob_start();

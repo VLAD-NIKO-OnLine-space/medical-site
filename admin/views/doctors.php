@@ -30,7 +30,7 @@ $qrHref = fn(int $from, int $to, string $kind) => ADMIN_URL . "vrachi/?$kind=1&f
 </section>
 <section class="panel" id="kits">
 <h2 class="panel__title">Выпустить комплекты для типографии</h2>
-<p class="field__hint">Комплект — это два кода из 4 цифр с QR-кодами: <strong>код врача</strong> печатается на визитке врача (бесплатный доступ к видеогиду), <strong>промокод</strong> — на стопке визиток для его пациенток (скидка при оплате). Комплекты выпускаются заранее, без данных врача: ФИО и контакты вписываются ниже, когда врач согласится. Номер комплекта печатать не обязательно, но удобно — по нему комплект легко найти здесь.</p>
+<p class="field__hint">Комплект — это два кода из 4 цифр с QR-кодами: <strong>код врача</strong> печатается на визитке врача (бесплатный доступ к видеогиду), <strong>промокод</strong> — на стопке визиток для его пациенток (скидка при оплате). Комплекты выпускаются заранее, без данных врача: ФИО и контакты вписываются ниже, когда врач согласится. Номер комплекта печатать не обязательно, но удобно — по нему комплект легко найти здесь. Код врача по QR с визитки активируется сразу; введённый вручную — только после того, как вы впишете в комплект ФИО врача (защита нераздаваемых визиток от подбора).</p>
 <form class="kits__form" method="post" action="<?= ADMIN_URL ?>vrachi/">
 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
 <input type="hidden" name="action" value="doctor_kits">
@@ -120,6 +120,13 @@ $filters = ['' => ['Все', 0], 'active' => ['Активные', 'доступ 
 <input type="hidden" name="action" value="doctor_devices">
 <input type="hidden" name="id" value="<?= (int) $k['id'] ?>">
 <button class="admin-btn admin-btn--ghost" type="submit"<?= $devices ? '' : ' disabled' ?> data-confirm="Сбросить устройства врача <?= e($acc['login'] ?? '') ?>? Он выйдет со всех устройств и войдёт заново по почте и паролю."><?= icon('refresh-cw', '', 18) ?>Сбросить устройства</button>
+</form>
+<?php /* код активировал не тот человек: аккаунт отвязать (доступ закрывается), врачу — «Новый код» */ ?>
+<form method="post" action="<?= ADMIN_URL ?>vrachi/">
+<input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+<input type="hidden" name="action" value="doctor_unlink">
+<input type="hidden" name="id" value="<?= (int) $k['id'] ?>">
+<button class="admin-btn admin-btn--ghost" type="submit" data-confirm="Отвязать аккаунт <?= e($acc['login'] ?? '') ?> от комплекта №<?= (int) $k['id'] ?>? Его доступ к видеогиду закроется, комплект снова можно будет активировать. Только если код активировал не тот человек."><?= icon('x', '', 18) ?>Отвязать</button>
 </form>
 </div>
 <?php endif; ?>

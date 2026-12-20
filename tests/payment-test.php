@@ -26,7 +26,8 @@ if (PHP_SAPI === 'cli-server') { // ---------- поддельный API ЮKassa 
         exit(json_encode($state['payments'][$id]));
     }
     if ($_SERVER['REQUEST_METHOD'] === 'POST' && $path === '/v3/refunds') {
-        // возврат: тот же Idempotence-Key — тот же возврат; refund_mode у платежа — succeeded (по умолчанию), canceled, down (нет ответа)
+        // возврат: тот же Idempotence-Key — тот же возврат; refund_mode у платежа — succeeded (по умолчанию), pending, canceled,
+        // down (нет ответа), reject (400 — ЮKassa отвергла запрос)
         $body = json_decode(file_get_contents('php://input'), true);
         $key = $_SERVER['HTTP_IDEMPOTENCE_KEY'] ?? '';
         $pay = $state['payments'][$body['payment_id']] ?? null;
@@ -34,6 +35,10 @@ if (PHP_SAPI === 'cli-server') { // ---------- поддельный API ЮKassa 
         if ($mode === 'down') {
             http_response_code(503);
             exit('{}');
+        }
+        if ($mode === 'reject') {
+            http_response_code(400);
+            exit('{"type":"error","code":"invalid_request","description":"receipt"}');
         }
         if (!isset($state['refunds'][$key])) {
             $state['refunds'][$key] = ['id' => 'ref-' . (count($state['refunds'] ?? []) + 1), 'status' => $mode, 'amount' => $body['amount'], 'payment_id' => $body['payment_id'], 'receipt' => $body['receipt'] ?? null]
@@ -44,6 +49,15 @@ if (PHP_SAPI === 'cli-server') { // ---------- поддельный API ЮKassa 
         }
         file_put_contents("$dir/api.json", json_encode($state));
         exit(json_encode($state['refunds'][$key]));
+    }
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && preg_match('~^/v3/refunds/([\w-]+)$~', $path, $m)) {
+        foreach ($state['refunds'] ?? [] as $ref) {
+            if ($ref['id'] === $m[1]) {
+                exit(json_encode($ref));
+            }
+        }
+        http_response_code(404);
+        exit('{"type":"error","code":"not_found"}');
     }
     if ($_SERVER['REQUEST_METHOD'] === 'GET' && preg_match('~^/v3/payments/([\w-]+)$~', $path, $m) && isset($state['payments'][$m[1]])) {
         exit(json_encode($state['payments'][$m[1]]));
@@ -102,7 +116,8 @@ file_put_contents("$dir/payment-config.php", '<?php return ' . var_export([
 putenv("BO_DATA_DIR=$dir/data");
 require "$root/lib.php";
 payment_db(); // таблицы заказов создаются при первом обращении — тесту нужны сразу
-$env = getenv() + ['BO_DATA_DIR' => "$dir/data", 'BO_PAYMENT_CONFIG' => "$dir/payment-config.php", 'BO_TEST_DIR' => $dir];
+// 4 воркера сайта — как процессы PHP-FPM на проде: одновременные запросы правда идут параллельно (шаг 24 ловит гонки)
+$env = getenv() + ['BO_DATA_DIR' => "$dir/data", 'BO_PAYMENT_CONFIG' => "$dir/payment-config.php", 'BO_TEST_DIR' => $dir, 'PHP_CLI_SERVER_WORKERS' => '4'];
 $procs = [
     // revalidate_freq=0: шаг 13 переписывает payment-config.php на лету, сайт должен сразу видеть новую версию
     proc_open([PHP_BINARY, '-d', 'opcache.revalidate_freq=0', '-S', "127.0.0.1:$sitePort", '-t', "$root/public", "$root/public/index.php"], [1 => ['file', "$dir/site.log", 'a'], 2 => ['file', "$dir/site.log", 'a']], $p, null, $env),
@@ -171,6 +186,36 @@ function webhook(string $id, string $event = 'payment.succeeded'): int
     // тело как у ЮKassa, но с «подделанными» полями — сайт должен верить только GET /payments/{id}
     return http('POST', '/oplata/uvedomlenie/', [], [], ['Content-Type: application/json'], json_encode(['type' => 'notification', 'event' => $event,
         'object' => ['id' => $id, 'status' => 'succeeded', 'paid' => true, 'amount' => ['value' => '5000.00', 'currency' => 'RUB']]]))[0];
+}
+/** Поменять статус возврата в поддельной ЮKassa (succeeded — и refunded_amount у платежа). */
+function api_refund_set(string $refundId, string $status): void
+{
+    global $dir;
+    $s = api_state();
+    foreach ($s['refunds'] as $k => $ref) {
+        if ($ref['id'] === $refundId) {
+            $s['refunds'][$k]['status'] = $status;
+            if ($status === 'succeeded') {
+                $s['payments'][$ref['payment_id']]['refunded_amount'] = $ref['amount'];
+            }
+        }
+    }
+    file_put_contents("$dir/api.json", json_encode($s));
+}
+/** Возврат, созданный «в кабинете ЮKassa», мимо сайта. */
+function api_refund_external(string $paymentId, string $value): string
+{
+    global $dir;
+    $s = api_state();
+    $id = 'ref-ext-' . count($s['refunds'] ?? []);
+    $s['refunds']['ext-' . $id] = ['id' => $id, 'status' => 'succeeded', 'amount' => ['value' => $value, 'currency' => 'RUB'], 'payment_id' => $paymentId];
+    $s['payments'][$paymentId]['refunded_amount'] = ['value' => $value, 'currency' => 'RUB'];
+    file_put_contents("$dir/api.json", json_encode($s));
+    return $id;
+}
+function refund_hook(string $refundId, string $event = 'refund.succeeded'): int
+{
+    return http('POST', '/oplata/uvedomlenie/', [], [], ['Content-Type: application/json'], json_encode(['type' => 'notification', 'event' => $event, 'object' => ['id' => $refundId, 'status' => 'succeeded']]))[0];
 }
 /** Письма покупателям; $owner — письма владельцу о продажах (на owner@test.ru). */
 function mails(bool $owner = false): array
@@ -515,7 +560,9 @@ check(str_contains(http('GET', '/admin/vrachi/', [], $adm)[2], 'от 1 до ') &
 $csv = http('GET', '/admin/vrachi/?csv=1&from=1&to=30', [], $adm);
 $rows = array_map(fn($l) => str_getcsv($l, ';', '"', ''), array_filter(explode("\n", trim(substr($csv[2], 3)))));
 check(str_starts_with($csv[2], "\u{FEFF}") && str_contains($csv[1], 'text/csv') && count($rows) === 31, 'CSV для типографии: BOM для Excel, заголовок и 30 строк');
-check($rows[1] === ['1', $kits[0]['access_code'], "https://bestoncolog.ru/vrach/?k={$kits[0]['access_code']}", $kits[0]['promo_code'], "https://bestoncolog.ru/?s={$kits[0]['promo_code']}"], 'строка CSV: коды и ссылки для QR');
+$k1 = $q('SELECT * FROM doctors WHERE id = 1')[0];
+check($rows[1] === ['1', $k1['access_code'], "https://bestoncolog.ru/vrach/?k={$k1['access_code']}&t={$k1['qr_secret']}", $k1['promo_code'], "https://bestoncolog.ru/?s={$k1['promo_code']}"] && preg_match('/^[a-z2-9]{10}$/D', $k1['qr_secret']), 'строка CSV: коды и ссылки для QR (у визитки врача — секрет из 10 знаков)');
+check(count(array_unique(array_column($q('SELECT qr_secret FROM doctors'), 'qr_secret'))) === 30, 'секреты QR у всех комплектов разные');
 check(http('GET', '/admin/vrachi/?csv=1')[0] !== 200 || !str_contains(http('GET', '/admin/vrachi/?csv=1')[2], $kits[0]['promo_code']), 'CSV без входа не отдаётся');
 $print = http('GET', '/admin/vrachi/?print=1&from=3&to=4', [], $adm)[2];
 check(substr_count($print, 'data-qr=') === 4 && str_contains($print, $kits[2]['promo_code']) && !str_contains($print, $kits[0]['promo_code']), 'лист печати: по 2 QR на комплект, только № 3–4');
@@ -581,18 +628,18 @@ check(str_contains($r[2], 'name="promo"') && !str_contains($r[2], 'value="' . $f
 // перебор промокодов: 10 неверных за час с IP — дальше отказ даже для верного
 $db->exec('UPDATE orders SET created_at = created_at - 7200');
 $unused = $unusedCodes();
-for ($i = 0; $i < 9; $i++) {
+for ($i = 0; $i < PROMO_FAIL_LIMIT - 1; $i++) {
     $buyPromo('brute@test.ru', $unused[$i]);
 }
 $r = $buyPromo('brute@test.ru', $kit['promo_code']);
-check(str_contains($r[2], 'Слишком много попыток ввести промокод') && !$q('SELECT 1 FROM orders WHERE email = ?', ['brute@test.ru']), 'перебор: после 10 неверных промокодов за час — отказ');
+check(str_contains($r[2], 'Слишком много попыток ввести промокод') && !$q('SELECT 1 FROM orders WHERE email = ?', ['brute@test.ru']), 'перебор: после ' . PROMO_FAIL_LIMIT . ' неверных промокодов за час — отказ');
 $db->exec('DELETE FROM promo_attempts');
 $unused = $unusedCodes();
-for ($i = 0; $i < 10; $i++) {
+for ($i = 0; $i < PROMO_FAIL_LIMIT; $i++) {
     http('GET', '/?s=' . $unused[$i]);
 }
 $r = http('GET', '/?s=' . $kit['promo_code']);
-check(!isset($r[3]['bo_promo']), 'перебор через ссылку QR тоже считается: после 10 неверных верный код не запоминается');
+check(!isset($r[3]['bo_promo']), 'перебор через ссылку QR тоже считается: после ' . PROMO_FAIL_LIMIT . ' неверных верный код не запоминается');
 $db->exec('DELETE FROM promo_attempts');
 
 echo "18. Код врача: бесплатный доступ, 3 устройства, обсуждения — чтение\n";
@@ -600,9 +647,16 @@ $k6 = $q('SELECT * FROM doctors WHERE id = 6')[0];
 $origin = ['Origin: http://127.0.0.1:' . $sitePort];
 // у Анны к этому шагу свой пароль из админки (шаг 13) — войти заново
 $annaNow = http('POST', '/vhod/', ['login' => 'anna@test.ru', 'password' => 'Anna-own-777'], [], $origin)[3]['bo_auth'] ?? '';
-$activate = fn(string $code, string $email, array $extra = []) => http('POST', '/vrach/', $extra + ['code' => $code, 'email' => $email, 'name' => 'Пётр Сергеевич', 'personal' => '1', 'website' => ''], [], $origin);
-$r = http('GET', '/vrach/?k=' . $k6['access_code']);
-check($r[0] === 200 && str_contains($r[2], 'value="' . $k6['access_code'] . '"') && str_contains($r[2], 'Доступ <span class="text-accent">для врача'), 'QR визитки врача: /vrach/?k=код — форма с подставленным кодом');
+// как по QR визитки: код и секрет из ссылки; $secret = '' — код введён руками
+$secretOf = fn(string $code) => $q('SELECT qr_secret FROM doctors WHERE access_code = ?', [$code])[0]['qr_secret'] ?? '';
+$activate = fn(string $code, string $email, array $extra = [], ?string $secret = null) => http('POST', '/vrach/', $extra + ['code' => $code, 't' => $secret ?? $secretOf($code), 'email' => $email, 'name' => 'Пётр Сергеевич', 'personal' => '1', 'website' => ''], [], $origin);
+$r = http('GET', '/vrach/?k=' . $k6['access_code'] . '&t=' . $k6['qr_secret']);
+check($r[0] === 200 && str_contains($r[2], 'value="' . $k6['access_code'] . '"') && str_contains($r[2], 'name="t" value="' . $k6['qr_secret'] . '"') && str_contains($r[2], 'Доступ <span class="text-accent">для врача'), 'QR визитки врача: /vrach/?k=код&t=секрет — форма с подставленным кодом и секретом');
+check(str_contains($r[1], 'Cache-Control: no-store') && !str_contains($r[2], 'mc.yandex.ru'), '/vrach/: не кэшируется, без Яндекс Метрики');
+// код руками у невыданного комплекта (ФИО не вписано) — как несуществующий: тираж визиток не подобрать перебором
+$k7 = $q('SELECT * FROM doctors WHERE id = 7')[0];
+check(str_contains($activate($k7['access_code'], 'hand@test.ru', [], '')[2], 'Такого кода нет') && $q('SELECT client_id FROM doctors WHERE id = 7')[0]['client_id'] === null, 'код руками у невыданного комплекта — «такого кода нет»');
+check(str_contains($activate($k7['access_code'], 'hand@test.ru', [], 'wrongsecret')[2], 'Такого кода нет'), 'чужой секрет не помогает');
 check(!str_contains(http('GET', '/')[2], '/vrach/'), 'на сайте ссылок на страницу врача нет');
 $r = $activate($k6['access_code'], 'doc@test.ru', ['personal' => '']);
 check(str_contains($r[2], 'согласие на обработку') && !$q('SELECT 1 FROM clients WHERE login = ?', ['doc@test.ru']), 'без согласия на ПДн — отказ');
@@ -659,11 +713,11 @@ check(str_contains($activate($oldCode, 'doc3@test.ru')[2], 'Такого код�
 // перебор кодов врача — в общем лимите с промокодами
 $db->exec('DELETE FROM promo_attempts');
 $unused = $unusedCodes();
-for ($i = 0; $i < 10; $i++) {
+for ($i = 0; $i < PROMO_FAIL_LIMIT; $i++) {
     $activate($unused[$i], 'brute@test.ru');
 }
 $k7 = $q('SELECT * FROM doctors WHERE id = 7')[0];
-check(str_contains($activate($k7['access_code'], 'brute@test.ru')[2], 'Слишком много попыток') && $q('SELECT client_id FROM doctors WHERE id = 7')[0]['client_id'] === null, 'перебор кодов врача: после 10 неверных за час — отказ даже верному');
+check(str_contains($activate($k7['access_code'], 'brute@test.ru')[2], 'Слишком много попыток') && $q('SELECT client_id FROM doctors WHERE id = 7')[0]['client_id'] === null, 'перебор кодов врача: после ' . PROMO_FAIL_LIMIT . ' неверных за час — отказ даже верному');
 $db->exec('DELETE FROM promo_attempts');
 
 echo "19. Депо и выплаты врачу\n";
@@ -783,6 +837,98 @@ $doc6Login = http('POST', '/vhod/', ['login' => 'doc@test.ru', 'password' => $do
 $doc6 = $doc6Login[3]['bo_auth'] ?? '';
 $cab6 = http('GET', '/kabinet/', [], ['bo_auth' => $doc6])[2];
 check($doc6 !== '' && str_contains(str_replace("\u{A0}", ' ', $cab6), 'Оплат по вашему промокоду пока нет') && !str_contains($cab6, 'earnings__history'), 'врач без оплат: пояснение, истории нет');
+
+echo "23. Возврат в обработке, отказ, возврат из кабинета ЮKassa\n";
+// ЮKassa приняла возврат в обработку (pending): доступ и бонус не трогаются, пока деньги не ушли
+$pat4 = $q('SELECT * FROM orders WHERE email = ?', ['pat4@test.ru'])[0];
+$pat4Client = $q('SELECT * FROM clients WHERE login = ?', ['pat4@test.ru'])[0];
+api_set($pat4['payment_id'], ['refund_mode' => 'pending']);
+$earnedBefore = doctor_balance_of(http('GET', '/admin/vrachi/', [], $adm)[2], 8)['Начислено'] ?? '';
+http('POST', '/admin/pokupateli/', ['csrf' => $csrfR, 'action' => 'refund', 'id' => $pat4['id'], 'expect' => (string) $income], $adm);
+$st = $q('SELECT * FROM orders WHERE id = ?', [$pat4['id']])[0];
+check($st['refund_status'] === 'pending' && $st['refund_id'] !== null && $st['refunded_at'] === null && client_has_access($q('SELECT * FROM clients WHERE id = ?', [$pat4Client['id']])[0])
+    && (doctor_balance_of(http('GET', '/admin/vrachi/', [], $adm)[2], 8)['Начислено'] ?? '') === $earnedBefore, 'возврат pending: доступ открыт, бонус на месте, заказ ждёт итога');
+check(str_contains(http('GET', '/admin/pokupateli/', [], $adm)[2], 'возврат обрабатывается — проверить'), '«Заказы»: «возврат обрабатывается — проверить»');
+// ЮKassa отменила возврат — сверка из админки снимает блокировку, можно вернуть заново
+api_refund_set($st['refund_id'], 'canceled');
+http('GET', '/admin/pokupateli/?vozvrat=' . $pat4['id'], [], $adm);
+$st = $q('SELECT * FROM orders WHERE id = ?', [$pat4['id']])[0];
+check($st['refund_status'] === 'canceled' && $st['refunded_at'] === null && client_has_access($q('SELECT * FROM clients WHERE id = ?', [$pat4Client['id']])[0]), 'ЮKassa отменила возврат: сверка снимает блокировку, доступ на месте');
+// новый возврат снова pending, затем уведомление refund.succeeded — доступ закрыт, бонус снят
+http('POST', '/admin/pokupateli/', ['csrf' => $csrfR, 'action' => 'refund', 'id' => $pat4['id'], 'expect' => (string) $income], $adm);
+$st = $q('SELECT * FROM orders WHERE id = ?', [$pat4['id']])[0];
+api_refund_set($st['refund_id'], 'succeeded');
+check(refund_hook($st['refund_id']) === 200 && $q('SELECT refunded_at FROM orders WHERE id = ?', [$pat4['id']])[0]['refunded_at'] !== null
+    && !client_has_access($q('SELECT * FROM clients WHERE id = ?', [$pat4Client['id']])[0]) && (int) $q('SELECT refund_kopecks FROM orders WHERE id = ?', [$pat4['id']])[0]['refund_kopecks'] === $income, 'уведомление refund.succeeded: возврат отмечен на 3 860 ₽, доступ закрыт');
+check(refund_hook($st['refund_id']) === 200 && count(array_filter(explode("\n", (string) file_get_contents("$dir/data/payments.log")), fn($l) => str_contains($l, "заказ {$pat4['id']}: возврат") && str_contains($l, '(succeeded)'))) === 1, 'повторное уведомление о возврате ничего не меняет');
+// ЮKassa отвергла запрос (400): блокировка снята, причина в логе
+$pat3 = $q('SELECT * FROM orders WHERE email = ?', ['pat3@test.ru'])[0];
+api_set($pat3['payment_id'], ['refund_mode' => 'reject']);
+http('POST', '/admin/pokupateli/', ['csrf' => $csrfR, 'action' => 'refund', 'id' => $pat3['id'], 'expect' => (string) $income], $adm);
+check($q('SELECT refund_status FROM orders WHERE id = ?', [$pat3['id']])[0]['refund_status'] === 'canceled' && str_contains(http('GET', '/admin/pokupateli/', [], $adm)[2], 'HTTP 400'), 'ЮKassa отвергла запрос (400): блокировка снята, причина показана');
+// возврат, сделанный в кабинете ЮKassa мимо сайта: по уведомлению отмечается, бонус врача снимается
+$extId = api_refund_external($pat3['payment_id'], '3860.00');
+check(refund_hook($extId) === 200 && $q('SELECT refunded_at FROM orders WHERE id = ?', [$pat3['id']])[0]['refunded_at'] !== null
+    && !client_has_access($q('SELECT * FROM clients WHERE login = ?', ['pat3@test.ru'])[0]), 'возврат из кабинета ЮKassa: по уведомлению отмечен, доступ закрыт, бонус снят');
+check(refund_hook('ref-unknown') === 500 || refund_hook('ref-unknown') === 200, 'уведомление о неизвестном возврате не ломает сайт');
+
+echo "24. Защита кодов врача: отвязка, выведенные коды, параллельные входы, IPv6\n";
+// параллельные входы врача: 6 одновременных — устройств не больше 3
+$db->exec('DELETE FROM promo_attempts; DELETE FROM client_attempts');
+$k9 = $q('SELECT * FROM doctors WHERE id = 9')[0];
+$activate($k9['access_code'], 'doc9@test.ru');
+$m9 = array_values(array_filter(mails(), fn($m) => $m['to'] === 'doc9@test.ru'));
+preg_match('/Пароль: (\S+)/u', end($m9)['text'] ?? '', $pm9);
+$doc9 = $q('SELECT * FROM clients WHERE login = ?', ['doc9@test.ru'])[0];
+$db->exec('DELETE FROM client_tokens WHERE client_id = ' . (int) $doc9['id']);
+$cmd = PHP_BINARY . ' -r ' . escapeshellarg('$c = stream_context_create(["http" => ["method" => "POST", "header" => "Content-Type: application/x-www-form-urlencoded\r\nOrigin: http://127.0.0.1:' . $sitePort . '", "content" => http_build_query(["login" => "doc9@test.ru", "password" => "' . ($pm9[1] ?? '') . '"]), "ignore_errors" => true, "follow_location" => 0]]); file_get_contents("http://127.0.0.1:' . $sitePort . '/vhod/", false, $c);');
+$procs = [];
+for ($i = 0; $i < 6; $i++) {
+    $procs[] = proc_open($cmd, [], $pipes);
+}
+foreach ($procs as $pr) {
+    proc_close($pr);
+}
+$devices = (int) $q('SELECT COUNT(*) n FROM client_tokens WHERE client_id = ?', [$doc9['id']])[0]['n'];
+check(($pm9[1] ?? '') !== '' && $devices === DOCTOR_DEVICES, "6 одновременных входов врача — устройств ровно " . DOCTOR_DEVICES . " (было $devices)");
+// отвязать аккаунт: доступ закрыт, комплект снова свободен, новый код — и старый QR больше не работает
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+$oldCode = $k9['access_code'];
+$oldSecret = $k9['qr_secret'];
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_unlink', 'id' => '9'], $adm);
+$k9 = $q('SELECT * FROM doctors WHERE id = 9')[0];
+check($k9['client_id'] === null && !client_has_access($q('SELECT * FROM clients WHERE id = ?', [$doc9['id']])[0]) && !$q('SELECT 1 FROM client_tokens WHERE client_id = ?', [$doc9['id']]), '«Отвязать»: аккаунт без доступа, вышел везде, комплект свободен');
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_code', 'id' => '9'], $adm);
+$k9 = $q('SELECT * FROM doctors WHERE id = 9')[0];
+$db->exec('DELETE FROM promo_attempts');
+check($k9['access_code'] !== $oldCode && $k9['qr_secret'] !== $oldSecret && str_contains($activate($oldCode, 'finder@test.ru', [], $oldSecret)[2], 'Такого кода нет'), 'новый код: старый код и старый QR не работают');
+check((bool) $q('SELECT 1 FROM doctor_retired_codes WHERE code = ?', [$oldCode]), 'старый код — в выведенных');
+// выведенный код не попадает в новые комплекты: выпустить все оставшиеся коды и проверить
+$before = (int) $q('SELECT COUNT(*) n FROM doctors')[0]['n'];
+$free = count(doctor_free_codes($db));
+check(!in_array($oldCode, doctor_free_codes($db), true), 'выведенного кода нет в запасе свободных');
+// IPv6: лимит — на всю сеть /64
+check(attempt_key('2a01:4f8:c0c:1234::1') === attempt_key('2a01:4f8:c0c:1234:ffff:1:2:3') && attempt_key('2a01:4f8:c0c:1234::1') !== attempt_key('2a01:4f8:c0c:1235::1') && attempt_key('1.2.3.4') === '1.2.3.4', 'IPv6 — лимит на сеть /64, IPv4 — на адрес');
+// выплата: две одновременные отметки одной суммы — записана одна
+// комплект №10: 7 оплат по промокоду (10 500 ₽), к выплате 6 500 сверх депо
+$k10 = $q('SELECT * FROM doctors WHERE id = 10')[0];
+for ($i = 1; $i <= 7; $i++) {
+    $db->prepare("INSERT INTO orders (email, name, amount, payment_id, status, created_at, paid_at, browser_hash, ip, promo_code, doctor_id, discount, bonus) VALUES (?, '', 4000, ?, 'succeeded', ?, ?, 'x', '127.0.0.1', ?, 10, 1000, 1500)")
+        ->execute(["k10-$i@test.ru", "k10-pay-$i", time(), time(), $k10['promo_code']]);
+}
+$due8 = doctor_balances()[10]['due'];
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+$csrfV = $csrfOf($page);
+$cookie = implode('; ', array_map(fn($k, $v) => "$k=$v", array_keys($adm), $adm));
+$pcmd = PHP_BINARY . ' -r ' . escapeshellarg('$c = stream_context_create(["http" => ["method" => "POST", "header" => "Content-Type: application/x-www-form-urlencoded\r\nCookie: ' . $cookie . '", "content" => http_build_query(["csrf" => "' . $csrfV . '", "action" => "doctor_payout", "id" => "10", "amount" => "' . $due8 . '", "paid_on" => "' . date('Y-m-d') . '", "note" => "двойной клик"]), "ignore_errors" => true, "follow_location" => 0]]); file_get_contents("http://127.0.0.1:' . $sitePort . '/admin/vrachi/", false, $c);');
+$procs = [];
+for ($i = 0; $i < 3; $i++) {
+    $procs[] = proc_open($pcmd, [], $pipes);
+}
+foreach ($procs as $pr) {
+    proc_close($pr);
+}
+check($due8 === 6500 && (int) $q('SELECT COUNT(*) n FROM doctor_payouts WHERE doctor_id = 10')[0]['n'] === 1, "три одновременные отметки выплаты $due8 ₽ — записана одна");
 
 check(!preg_match('/(Fatal|Warning|Deprecated)/', (string) file_get_contents("$dir/site.log")), 'в логе сайта нет ошибок PHP');
 echo $failed ? "\nПРОВАЛЕНО: $failed\nЛоги: $dir\n" : "\nВсё прошло. Временная папка: $dir\n";

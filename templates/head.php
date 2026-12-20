@@ -42,8 +42,8 @@
 <?php foreach (['element.js', 'controller-CXZuwJ_M.js', 'dom.js', 'spring-CFHloqPP.js', 'normalize-CYnN3Npw.js'] as $f): ?>
 <link rel="modulepreload" href="/assets/js/vendor/morphicons/<?= $f ?>">
 <?php endforeach; ?>
-<?php /* без Метрики там, где почта, пароль или одноразовая ссылка в адресе */ ?>
-<?php if (!in_array($url, ['/vhod/', '/kabinet/', '/oplata/', '/parol/'], true)): ?>
+<?php /* без Метрики там, где почта, пароль, код или одноразовая ссылка в адресе */ ?>
+<?php if (!in_array($url, ['/vhod/', '/kabinet/', '/oplata/', '/parol/', '/vrach/'], true)): ?>
 <!-- Yandex.Metrika counter -->
 <script>
 document.addEventListener("analytics-consent", () => {

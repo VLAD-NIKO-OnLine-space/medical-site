@@ -10,6 +10,8 @@ $page['title'] = 'Доступ для врача — ' . content('site')['name']
 $page['description'] = 'Активация кода врача.';
 $page['scripts'][] = '/assets/js/login.js';
 $code = preg_replace('/\D+/', '', is_string($_POST['code'] ?? $_GET['k'] ?? null) ? substr($_POST['code'] ?? $_GET['k'], 0, 20) : '');
+// секрет из QR визитки: с ним код активируется сразу; введённый руками код — только у комплекта, выданного в админке
+$secret = preg_replace('/[^a-z0-9]+/', '', is_string($_POST['t'] ?? $_GET['t'] ?? null) ? substr($_POST['t'] ?? $_GET['t'], 0, 20) : '');
 $email = '';
 $name = '';
 $error = null;
@@ -29,12 +31,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (($_POST['personal'] ?? '') !== '1') {
         $error = 'Нужно согласие на обработку персональных данных.';
     } else {
-        [$error, $password] = doctor_activate($code, $email, $name, $_SERVER['REMOTE_ADDR'] ?? '');
+        [$error, $password] = doctor_activate($code, $secret, $email, $name, $_SERVER['REMOTE_ADDR'] ?? '');
         if ($error === null) {
             $sent = access_mail(['email' => $email, 'name' => $name], $password, 'doctor');
-            // сразу войти на этом устройстве — оно станет первым из трёх
-            client_login($email, $password);
-            $done = [$email, $password, $sent];
+            // сразу войти на этом устройстве — оно станет первым из трёх; не вышло (лимит входов) — войдёт сам по данным ниже
+            $done = [$email, $password, $sent, client_login($email, $password) === null];
         }
     }
 }
@@ -45,18 +46,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <?php if ($done): ?>
 <h1 class="login__title" id="doctor-title">Доступ <span class="text-accent">открыт</span></h1>
 <div class="login__form">
-<div class="login__notice" role="status"><?= icon('badge-check', '', 20) ?><p><?= e(typo('Видеогид открыт бессрочно. Смотреть можно с ' . DOCTOR_DEVICES . ' устройств — это устройство уже первое.' . ($done[2] ? " Логин и пароль отправлены на {$done[0]} — если письма нет, проверьте «Спам»." : ' Письмо отправить не удалось — сохраните данные ниже.'))) ?></p></div>
+<div class="login__notice" role="status"><?= icon('badge-check', '', 20) ?><p><?= e(typo('Видеогид открыт бессрочно. Смотреть можно с ' . DOCTOR_DEVICES . ' устройств' . ($done[3] ? ' — это устройство уже первое.' : '.') . ($done[2] ? " Логин и пароль отправлены на {$done[0]} — если письма нет, проверьте «Спам»." : ' Письмо отправить не удалось — сохраните данные ниже.'))) ?></p></div>
 <dl class="doctor-creds">
 <div><dt>Адрес входа</dt><dd><?= e(mail_login_address()) ?></dd></div>
 <div><dt>Логин</dt><dd><?= e($done[0]) ?></dd></div>
 <div><dt>Пароль</dt><dd><code><?= e($done[1]) ?></code></dd></div>
 </dl>
-<a class="btn login__submit" href="/kabinet/"><?= icon('play', '', 18) ?>Смотреть видеогид</a>
+<a class="btn login__submit" href="<?= $done[3] ? '/kabinet/' : '/vhod/' ?>"><?= icon('play', '', 18) ?><?= $done[3] ? 'Смотреть видеогид' : 'Войти' ?></a>
 </div>
 <?php else: ?>
 <h1 class="login__title" id="doctor-title">Доступ <span class="text-accent">для врача</span></h1>
 <p class="login__lead"><?= e(typo('Введите код с вашей визитки и почту — откроем полный видеогид бесплатно и бессрочно, чтобы вы знали, что увидят ваши пациентки. Пароль придёт на почту.')) ?></p>
 <form class="login__form" method="post" action="/vrach/">
+<input type="hidden" name="t" value="<?= e($secret) ?>">
 <?php if ($error !== null): ?>
 <div class="login__notice login__notice--error" role="alert"><?= icon('info', '', 20) ?><p><?= e(typo($error)) ?></p></div>
 <?php endif; ?>
