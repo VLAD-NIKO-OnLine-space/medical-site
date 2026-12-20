@@ -713,8 +713,8 @@ function layout_slots_from_post(array $post, array $layout): array
             return [null, "Строка $n: укажите отступы и размер в мм, например 110 и 170, размер 30."];
         }
         [$pw, $ph] = $layout['sizes'][$page - 1];
-        // у QR размер — сторона квадрата, у кода — высота цифр (4 цифры шириной ≈ 2,6 высоты)
-        if ($x + (str_ends_with($item, '_qr') ? $size : $size * 2.6) > $pw + 0.5 || $y + $size > $ph + 0.5) {
+        // у QR размер — сторона квадрата, у кода — высота цифр (4 цифры Inter ExtraBold шириной ≈ 3,4 высоты)
+        if ($x + (str_ends_with($item, '_qr') ? $size : $size * 3.4) > $pw + 0.5 || $y + $size > $ph + 0.5) {
             return [null, "Строка $n: место выходит за край страницы {$page} (" . round($pw) . '×' . round($ph) . ' мм).'];
         }
         $slots[] = ['page' => $page, 'item' => $item, 'x' => $x, 'y' => $y, 'size' => $size];

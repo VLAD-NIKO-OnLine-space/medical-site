@@ -1,0 +1,2 @@
+pdf.js (pdfjs-dist) 4.10.38 — https://github.com/mozilla/pdf.js
+Apache License 2.0, Copyright Mozilla Foundation. Только просмотр: предпросмотр макетов в админке.

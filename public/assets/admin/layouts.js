@@ -78,7 +78,8 @@
           if (s.item.endsWith("_qr")) drawQr(page, kit[s.item], x, top, size, pageH);
           else drawCode(page, font, kit[s.item], x, top, size, pageH);
           if (outline) {
-            const w = s.item.endsWith("_qr") ? size : size * 2.6;
+            const fs = size / 0.727;
+            const w = s.item.endsWith("_qr") ? size : font.widthOfTextAtSize(kit[s.item], fs) + fs * 0.04 * (kit[s.item].length - 1);
             page.drawRectangle({ x, y: pageH - top - size, width: w, height: size, borderColor: rgb(0.85, 0.1, 0.6), borderWidth: 0.8, borderDashArray: [3, 2] });
           }
         }
@@ -103,6 +104,18 @@
     return { page: +v("page"), item: v("item"), x: +v("x"), y: +v("y"), size: +v("size") };
   }).filter((s) => s.item && s.size > 0 && Number.isFinite(s.x) && Number.isFinite(s.y));
 
+  // дроп-зона: показать выбранный файл; перетаскивание подсвечивает зону
+  for (const drop of root.querySelectorAll("[data-drop]")) {
+    const input = drop.querySelector("[data-pdf]");
+    const name = drop.querySelector("[data-drop-name]");
+    input.addEventListener("change", () => {
+      drop.classList.toggle("drop--file", !!input.files[0]);
+      if (input.files[0]) name.textContent = input.files[0].name;
+    });
+    for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, () => drop.classList.add("drop--over"));
+    for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, () => drop.classList.remove("drop--over"));
+  }
+
   // загрузка заготовки: браузер читает число страниц и размеры, сервер проверяет и сохраняет
   for (const form of root.querySelectorAll("[data-upload]")) {
     const need = { patient: 2, doctor: 4 }[form.querySelector("[name=kind]").value];
@@ -125,24 +138,58 @@
     });
   }
 
-  // предпросмотр: пробный PDF с кодами 1234 / 5678 и пунктиром мест — в окне просмотра браузера
+  // предпросмотр: пробный PDF с кодами 1234 / 5678 и пунктиром мест — страницы картинками (pdf.js), листаются стрелками;
+  // по умолчанию показана страница, где стоит первое место (там, что настраиваешь)
+  const pdfjsReady = import(root.dataset.pdfjs).then((m) => {
+    m.GlobalWorkerOptions.workerSrc = root.dataset.pdfjsWorker;
+    return m;
+  });
   for (const section of root.querySelectorAll("[data-layout][data-version]")) {
     const kind = section.dataset.layout;
     const form = section.querySelector("[data-slots-form]");
     const box = section.querySelector("[data-preview]");
-    let url;
+    const canvas = box.querySelector("canvas");
+    const label = box.querySelector("[data-page-label]");
+    let doc;
+    let pageNo = 0;
     let timer;
+    let drawing = Promise.resolve();
     const layoutNow = () => ({ version: section.dataset.version, slots: readSlots(form) });
+    const show = () => (drawing = drawing.then(async () => {
+      const page = await doc.getPage(pageNo);
+      const base = page.getViewport({ scale: 1 });
+      const scale = (canvas.parentElement.clientWidth * devicePixelRatio) / base.width;
+      const vp = page.getViewport({ scale });
+      canvas.width = vp.width;
+      canvas.height = vp.height;
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+      label.textContent = `Стр. ${pageNo} из ${doc.numPages}`;
+      box.querySelector("[data-page=prev]").disabled = pageNo <= 1;
+      box.querySelector("[data-page=next]").disabled = pageNo >= doc.numPages;
+    }));
     const render = async () => {
       try {
-        const bytes = await buildPdf(layoutNow(), kind, [SAMPLE], { outline: true });
-        if (url) URL.revokeObjectURL(url);
-        url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-        box.innerHTML = `<iframe title="Предпросмотр макета" src="${url}#view=FitH&toolbar=0"></iframe>`;
+        const pdfjs = await pdfjsReady;
+        const layout = layoutNow();
+        const bytes = await buildPdf(layout, kind, [SAMPLE], { outline: true });
+        doc = await pdfjs.getDocument({ data: bytes }).promise;
+        if (!pageNo) pageNo = layout.slots[0]?.page ?? 1;
+        pageNo = Math.min(pageNo, doc.numPages);
+        box.classList.remove("preview--error");
+        await show();
       } catch (err) {
-        box.innerHTML = `<p class="alert alert--error">Предпросмотр не получился: ${err.message}</p>`;
+        box.classList.add("preview--error");
+        label.textContent = "Предпросмотр не получился: " + err.message;
       }
     };
+    box.querySelector("[data-page=prev]").addEventListener("click", () => { pageNo--; show(); });
+    box.querySelector("[data-page=next]").addEventListener("click", () => { pageNo++; show(); });
+    // меняешь место на другой странице — предпросмотр переходит к ней
+    form.addEventListener("change", (e) => {
+      const row = e.target.closest("tr");
+      const p = row && +row.querySelector('[data-slot="page"]').value;
+      if (p) pageNo = p;
+    });
     form.addEventListener("input", () => {
       clearTimeout(timer);
       timer = setTimeout(render, 500);
@@ -163,6 +210,7 @@
     if (!which.length) return;
     build.disabled = true;
     try {
+      status.classList.remove("get__status--ok");
       status.textContent = "Собираю…";
       const data = await (await fetch(`${api}?kits=1&from=${Math.min(from, to)}&to=${Math.max(from, to)}`, { credentials: "same-origin" })).json();
       if (!data.kits.length) {
@@ -174,7 +222,8 @@
         status.textContent = `Собираю: ${kind === "patient" ? "листовки" : "буклеты"} (${data.kits.length} шт.)…`;
         download(await buildPdf(data.layouts[kind], kind, data.kits), `bestoncolog-${kind === "patient" ? "listovki" : "buklety"}-${range}.pdf`);
       }
-      status.textContent = `Готово: ${data.kits.length} комплектов (№ ${range.replace("-", "–")}). В каждом файле комплекты идут подряд, номер комплекта — мелко на вылете.`;
+      status.textContent = `Готово: ${data.kits.length} ${data.kits.length % 10 === 1 && data.kits.length % 100 !== 11 ? "комплект" : "комплектов"} (№ ${range.replace("-", "–")}). В каждом файле комплекты идут подряд, номер комплекта — мелко на вылете.`;
+      status.classList.add("get__status--ok");
     } catch (err) {
       status.textContent = "Не получилось собрать: " + err.message;
     } finally {
