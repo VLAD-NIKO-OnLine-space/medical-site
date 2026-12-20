@@ -1,6 +1,6 @@
 <?php
 // Врачи: комплекты кодов для визиток. Комплект = код врача (№1, бесплатный доступ) + промокод для пациенток (№2), у каждого свой QR.
-// Комплекты выпускаются партиями заранее, без данных врача: визитки печатаются с запасом, ФИО и контакты вписываются потом.
+// Комплекты выпускаются партиями заранее, без данных врача: листовки и буклеты печатаются с запасом, ФИО и контакты вписываются потом.
 // Коды — 4 цифры 1000–9999 (с ведущим нулём Excel обрезал бы код). Оба вида — в одном пространстве:
 // промокод никогда не совпадёт с кодом врача. На публичных страницах врачи не упоминаются — только в админке.
 
@@ -17,9 +17,9 @@ function doctor_db(): PDO
         $db->exec('CREATE TABLE IF NOT EXISTS promo_attempts (ip TEXT NOT NULL, at INTEGER NOT NULL)');
         // выплаты врачу: переводы со счёта ИП, внесённые вручную (сумма в рублях, дата перевода, номер платёжки или комментарий)
         $db->exec('CREATE TABLE IF NOT EXISTS doctor_payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, doctor_id INTEGER NOT NULL, amount INTEGER NOT NULL, paid_on TEXT NOT NULL, note TEXT NOT NULL DEFAULT \'\', created_at INTEGER NOT NULL)');
-        // коды, заменённые через «Новый код»: в новые комплекты не попадают — найденная старая визитка не откроет чужой комплект
+        // коды, заменённые через «Новый код»: в новые комплекты не попадают — найденный старый буклет не откроет чужой комплект
         $db->exec('CREATE TABLE IF NOT EXISTS doctor_retired_codes (code TEXT PRIMARY KEY)');
-        // qr_secret — длинный секрет в QR визитки врача: по нему код активируется сразу, без QR — только у выданного комплекта (doctor_activate)
+        // qr_secret — длинный секрет в QR буклета врача: по нему код активируется сразу, без QR — только у выданного комплекта (doctor_activate)
         if (!in_array('qr_secret', array_column($db->query('PRAGMA table_info(doctors)')->fetchAll(), 'name'), true)) {
             try {
                 $db->exec('ALTER TABLE doctors ADD COLUMN qr_secret TEXT NOT NULL DEFAULT \'\'');
@@ -46,7 +46,7 @@ function doctor_code_ok(string $code): bool
     return count($steps) > 1 || !in_array($steps[0], [-1, 0, 1], true);
 }
 
-/** Секрет для QR визитки врача: 10 знаков без похожих, ~50 бит — не подобрать. */
+/** Секрет для QR буклета врача: 10 знаков без похожих, ~50 бит — не подобрать. */
 function doctor_secret(): string
 {
     return (new Random\Randomizer())->getBytesFromString('abcdefghijkmnpqrstuvwxyz23456789', 10);
@@ -115,7 +115,7 @@ function doctor_save(int $id, array $post): ?string
     return $q->rowCount() === 1 ? null : 'Комплект не найден.';
 }
 
-/** Ссылки для QR: на визитке врача — его вход, на визитках пациенток — главная сайта с зашитым промокодом. Печатаются — не менять. */
+/** Ссылки для QR: в буклете врача — его вход, в листовке пациентки и буклете — главная сайта с зашитым промокодом. Печатаются — не менять. */
 function doctor_links(array $kit): array
 {
     $domain = site()['domain'];
@@ -134,7 +134,7 @@ function doctor_status(array $kit): string
 }
 
 // ---------- Промокод для пациенток (код №2) ----------
-// QR на визитке ведёт на /?s=код: код запоминается в cookie bo_promo, адрес очищается — пациентка видит обычную главную,
+// QR в листовке ведёт на /?s=код: код запоминается в cookie bo_promo, адрес очищается — пациентка видит обычную главную,
 // а на оплате промокод уже стоит в поле. Ввести код можно и руками. Скидка и бонус — суммы из вкладки «Цена».
 // Неверные промокоды считаются: 10 за час с одного IP — дальше отказ, чтобы коды не перебирали.
 
@@ -220,7 +220,7 @@ function kit_lookup(string $column, string $code, string $ip): array
 function promo_lookup(string $code, string $ip): array
 {
     [$kit, $error] = kit_lookup('promo_code', $code, $ip);
-    return $kit || $error ? [$kit, $error] : [null, 'Такого промокода нет. Проверьте цифры на визитке или оплатите без промокода.'];
+    return $kit || $error ? [$kit, $error] : [null, 'Такого промокода нет. Проверьте цифры на листовке или оплатите без промокода.'];
 }
 
 /** Промокод с формы оплаты: то же, что promo_lookup(), но при выключенных промокодах (promo_enabled) — отказ без учёта попытки. */
@@ -393,7 +393,7 @@ function doctor_set_ended(int $kitId, bool $ended): bool
 }
 
 // ---------- Код врача (код №1): бесплатный бессрочный доступ ----------
-// QR на визитке врача ведёт на /vrach/?k=код: врач вводит почту — создаётся аккаунт (логин — почта), пароль приходит письмом.
+// QR в буклете врача ведёт на /vrach/?k=код: врач вводит почту — создаётся аккаунт (логин — почта), пароль приходит письмом.
 // Код срабатывает один раз: потом врач входит на /vhod/ по почте и паролю, как покупатель. Потерял пароль — «Забыли пароль?».
 // Смотреть можно с DOCTOR_DEVICES устройств: устройство = вход (cookie bo_auth); на лишнем вход не пускает, сброс — в админке.
 // В «Обмене опытом» врач только читает: его слово могут принять за консультацию (п. 8.5 оферты).
@@ -451,8 +451,8 @@ function doctor_reset_devices(int $kitId): bool
 }
 
 /** Активация кода врача: [null, пароль] — аккаунт создан, пароль надо показать/отправить; [ошибка, null] — нет.
- * $secret — из QR визитки: с ним активируется любой свободный комплект. Код, введённый руками, — только у выданного
- * (в админке вписано ФИО): иначе нераздаваемые комплекты из тиража можно было бы подобрать перебором 4 цифр.
+ * $secret — из QR буклета: с ним активируется любой свободный комплект. Код, введённый руками, — только у выданного
+ * (в админке вписано ФИО): иначе неразданные комплекты из тиража можно было бы подобрать перебором 4 цифр.
  * Почта уже занята покупателем — аккаунт врача на неё не заводим: отдельная почта или поддержка. */
 function doctor_activate(string $code, string $secret, string $email, string $name, string $ip): array
 {
@@ -469,7 +469,7 @@ function doctor_activate(string $code, string $secret, string $email, string $na
         $kit = null;
     }
     if (!$kit) {
-        return ['Такого кода нет. Проверьте 4 цифры на вашей визитке или отсканируйте её QR-код.', null];
+        return ['Такого кода нет. Проверьте 4 цифры в вашем буклете или отсканируйте его QR-код.', null];
     }
     if ($kit['client_id'] !== null) {
         return ['Этот код уже активирован. Входите по почте и паролю из письма — на странице входа. Не помните пароль — «Забыли пароль?».', null];
@@ -499,6 +499,38 @@ function doctor_activate(string $code, string $secret, string $email, string $na
     }
     payment_log("код врача: комплект №{$kit['id']} активирован" . ($byQr ? ' по QR' : ' вручную') . ", клиент $result");
     return [null, $password];
+}
+
+/** Можно ли удалить комплект: врач не активировал доступ, оплат по промокоду и выплат не было — удаление не стирает учёт денег. */
+function doctor_deletable(int $kitId): bool
+{
+    $kit = doctor_kits($kitId, $kitId)[0] ?? null;
+    if (!$kit || $kit['client_id'] !== null) {
+        return false;
+    }
+    payment_db();
+    $q = doctor_db()->prepare('SELECT (SELECT COUNT(*) FROM orders WHERE doctor_id = ?) + (SELECT COUNT(*) FROM doctor_payouts WHERE doctor_id = ?)');
+    $q->execute([$kitId, $kitId]);
+    $n = (int) $q->fetchColumn();
+    $q->closeCursor();
+    return $n === 0;
+}
+
+/** Удалить комплект. Его коды выводятся навсегда: уже напечатанное с ними просто перестаёт работать, новым врачам они не достанутся. */
+function doctor_delete(int $kitId): bool
+{
+    $db = doctor_db();
+    return db_immediate($db, function () use ($db, $kitId): bool {
+        if (!doctor_deletable($kitId)) {
+            return false;
+        }
+        $kit = doctor_kits($kitId, $kitId)[0];
+        $retire = $db->prepare('INSERT OR IGNORE INTO doctor_retired_codes (code) VALUES (?)');
+        $retire->execute([$kit['access_code']]);
+        $retire->execute([$kit['promo_code']]);
+        $db->prepare('DELETE FROM doctors WHERE id = ?')->execute([$kitId]);
+        return true;
+    });
 }
 
 /** Отвязать аккаунт от комплекта (код активировал не тот человек): у аккаунта закрывается доступ, комплект снова свободен для активации. */
@@ -556,4 +588,145 @@ function doctor_history(int $kitId, int $limit = 50): array
     }
     usort($items, fn($a, $b) => $b['at'] <=> $a['at']);
     return array_slice($items, 0, $limit);
+}
+
+// ---------- Макеты для типографии: листовка пациентки и буклет врача ----------
+// Типография присылает заготовки в PDF (А5, страницы в порядке печати). В админке загружаем заготовку и указываем, где на ней
+// QR и код (мм от левого верхнего угла страницы, включая вылеты). Готовые PDF собирает браузер админа (pdf-lib), сервер только
+// хранит заготовки и отдаёт данные комплектов. QR — вектором, 100 % чёрного (CMYK 0/0/0/100), код — шрифтом Inter, встроенным.
+
+const LAYOUTS = [
+    'patient' => ['title' => 'Листовка пациентки', 'pages' => 2, 'hint' => 'Две страницы А5 с описанием сайта. Сюда ставится промокод врача и QR на сайт — один файл на врача, печатается тиражом.'],
+    'doctor' => ['title' => 'Буклет врача', 'pages' => 4, 'hint' => 'Четыре страницы А5: 1–2 — как листовка пациентки (персональный промокод), 3 — вход в кабинет (код врача и его QR), 4 — работа с начислениями.'],
+];
+// что можно поставить на макет: код и QR, куда ведёт QR
+const LAYOUT_ITEMS = [
+    'promo' => 'Промокод (цифры)',
+    'promo_qr' => 'QR промокода — на сайт',
+    'access' => 'Код врача (цифры)',
+    'access_qr' => 'QR кода врача — вход в кабинет',
+];
+const LAYOUT_MAX_BYTES = 20 * 1024 * 1024;
+
+function layout_dir(): string
+{
+    $dir = data_dir() . '/layouts';
+    if (!is_dir($dir)) {
+        mkdir($dir, 0775, true);
+    }
+    return $dir;
+}
+
+/** Заготовка макета: файл, число страниц, размеры страниц (мм) и места для QR и кода. null — не загружена. */
+function layout_get(string $kind): ?array
+{
+    $q = db()->prepare('SELECT data FROM content WHERE block = ?');
+    $q->execute(["layout_$kind"]);
+    $data = $q->fetchColumn();
+    $q->closeCursor();
+    $layout = $data ? json_decode($data, true) : null;
+    return $layout && is_file(layout_dir() . "/$kind.pdf") ? $layout : null;
+}
+
+function layout_save(string $kind, array $layout): void
+{
+    save_content("layout_$kind", $layout);
+}
+
+/** Загрузка заготовки: $file — из $_FILES, $meta — число страниц и размеры (мм), которые прочитал браузер (pdf-lib).
+ * Сервер PDF не разбирает (нет Ghostscript) — только проверяет: это PDF, размер файла, страниц столько, сколько нужно макету.
+ * null — сохранено, иначе текст ошибки. Места для QR и кода сохраняются, если число страниц прежнее. */
+function layout_upload(string $kind, array $file, string $meta): ?string
+{
+    if (!isset(LAYOUTS[$kind])) {
+        return 'Неизвестный макет.';
+    }
+    $error = $file['error'] ?? UPLOAD_ERR_NO_FILE;
+    if ($error === UPLOAD_ERR_NO_FILE) {
+        return 'Выберите файл PDF.';
+    }
+    if ($error === UPLOAD_ERR_INI_SIZE || $error === UPLOAD_ERR_FORM_SIZE || ($file['size'] ?? 0) > LAYOUT_MAX_BYTES) {
+        return 'Файл больше 20 МБ. Попросите типографию прислать заготовку полегче (без встроенных превью и лишних слоёв).';
+    }
+    if ($error !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
+        return 'Файл не загрузился, попробуйте ещё раз.';
+    }
+    if (file_get_contents($file['tmp_name'], false, null, 0, 5) !== '%PDF-') {
+        return 'Это не PDF. Нужна заготовка в формате PDF.';
+    }
+    $m = json_decode($meta, true);
+    $need = LAYOUTS[$kind]['pages'];
+    $sizes = [];
+    foreach (is_array($m['sizes'] ?? null) ? $m['sizes'] : [] as $wh) {
+        if (!is_array($wh) || count($wh) !== 2 || !is_numeric($wh[0]) || !is_numeric($wh[1]) || $wh[0] < 50 || $wh[1] < 50 || $wh[0] > 1000 || $wh[1] > 1000) {
+            return 'Не получилось прочитать страницы PDF. Попробуйте ещё раз или попросите типографию пересохранить файл.';
+        }
+        $sizes[] = [round((float) $wh[0], 1), round((float) $wh[1], 1)];
+    }
+    if (count($sizes) !== $need) {
+        return LAYOUTS[$kind]['title'] . ': в заготовке ' . count($sizes) . ' ' . plural(count($sizes), ['страница', 'страницы', 'страниц']) . ", а нужно $need.";
+    }
+    $old = layout_get($kind);
+    move_uploaded_file($file['tmp_name'], layout_dir() . "/$kind.pdf");
+    @chmod(layout_dir() . "/$kind.pdf", 0640);
+    layout_save($kind, [
+        'pages' => $need, 'sizes' => $sizes, 'name' => mb_substr(basename((string) ($file['name'] ?? 'layout.pdf')), 0, 120),
+        'uploaded_at' => time(), 'version' => bin2hex(random_bytes(4)),
+        'slots' => $old && $old['pages'] === $need ? $old['slots'] : layout_default_slots($kind, $sizes),
+    ]);
+    return null;
+}
+
+/** Места по умолчанию для новой заготовки: внизу справа QR, слева от него код — потом подвинуть под макет. */
+function layout_default_slots(string $kind, array $sizes): array
+{
+    $slot = fn(int $page, string $item, float $x, float $y, float $size) => ['page' => $page, 'item' => $item, 'x' => $x, 'y' => $y, 'size' => $size];
+    $w = $sizes[0][0] ?? 154;
+    $h = $sizes[0][1] ?? 216;
+    $qr = fn(int $page, string $item) => $slot($page, $item, $w - 13 - 30, $h - 13 - 30, 30);
+    $code = fn(int $page, string $item) => $slot($page, $item, 13, $h - 13 - 12, 12);
+    return $kind === 'patient'
+        ? [$code(2, 'promo'), $qr(2, 'promo_qr')]
+        : [$code(2, 'promo'), $qr(2, 'promo_qr'), $code(3, 'access'), $qr(3, 'access_qr')];
+}
+
+/** Разбор мест из формы админки: [места, null] или [null, ошибка]. Координаты и размеры — мм, страница — номер с 1. */
+function layout_slots_from_post(array $post, array $layout): array
+{
+    $slots = [];
+    foreach (array_values(is_array($post['slots'] ?? null) ? $post['slots'] : []) as $i => $s) {
+        if (!is_array($s) || ($s['item'] ?? '') === '') {
+            continue; // пустая строка — место удалено
+        }
+        $n = $i + 1;
+        $page = (int) ($s['page'] ?? 0);
+        $item = (string) $s['item'];
+        $num = fn(string $k) => is_string($s[$k] ?? null) && preg_match('/^\d{1,3}(?:[.,]\d{1,2})?$/D', trim($s[$k])) ? (float) str_replace(',', '.', trim($s[$k])) : null;
+        [$x, $y, $size] = [$num('x'), $num('y'), $num('size')];
+        if (!isset(LAYOUT_ITEMS[$item])) {
+            return [null, "Строка $n: выберите, что ставить."];
+        }
+        if ($page < 1 || $page > $layout['pages']) {
+            return [null, "Строка $n: страница от 1 до {$layout['pages']}."];
+        }
+        if ($x === null || $y === null || $size === null || $size < 4 || $size > 200) {
+            return [null, "Строка $n: укажите отступы и размер в мм, например 110 и 170, размер 30."];
+        }
+        [$pw, $ph] = $layout['sizes'][$page - 1];
+        // у QR размер — сторона квадрата, у кода — высота цифр (4 цифры шириной ≈ 2,6 высоты)
+        if ($x + (str_ends_with($item, '_qr') ? $size : $size * 2.6) > $pw + 0.5 || $y + $size > $ph + 0.5) {
+            return [null, "Строка $n: место выходит за край страницы {$page} (" . round($pw) . '×' . round($ph) . ' мм).'];
+        }
+        $slots[] = ['page' => $page, 'item' => $item, 'x' => $x, 'y' => $y, 'size' => $size];
+    }
+    return [$slots, null];
+}
+
+/** Данные комплектов для сборки макетов в браузере: коды, ссылки для QR, имя врача (для имени файла). */
+function layout_kits(int $from, int $to): array
+{
+    return array_map(fn(array $k) => [
+        'id' => (int) $k['id'], 'name' => $k['name'], 'promo' => $k['promo_code'], 'access' => $k['access_code'],
+        'promo_qr' => doctor_links($k)['patient'], 'access_qr' => doctor_links($k)['doctor'],
+    ], array_values(array_filter(doctor_kits($from, $to), fn($k) => $k['ended_at'] === null)));
 }

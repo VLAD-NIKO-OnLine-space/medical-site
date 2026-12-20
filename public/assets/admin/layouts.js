@@ -1,0 +1,184 @@
+// «Макеты для печати»: накладывает QR и коды комплектов на заготовки типографии и отдаёт готовые PDF.
+// Всё в браузере (pdf-lib): страницы заготовки встраиваются в итоговый PDF один раз и переиспользуются на каждом
+// комплекте — файл на 100 врачей весит почти как сама заготовка. QR — векторный, 100 % чёрного (CMYK), на белой подложке;
+// код — шрифтом Inter ExtraBold (встраивается). Места — в мм от левого верхнего угла страницы (с вылетами).
+(() => {
+  const root = document.querySelector("[data-layouts]");
+  if (!root || !window.PDFLib) return;
+  const { PDFDocument, cmyk, rgb } = PDFLib;
+  const MM = 72 / 25.4;
+  const api = root.dataset.api;
+  const fontUrl = root.dataset.font;
+  const BLACK = cmyk(0, 0, 0, 1);
+  const WHITE = cmyk(0, 0, 0, 0);
+  const SAMPLE = { id: 0, name: "", promo: "1234", access: "5678", promo_qr: "https://bestoncolog.ru/?s=1234", access_qr: "https://bestoncolog.ru/vrach/?k=5678&t=sample" };
+  let fontBytes;
+  const templates = {};
+
+  const getFont = async () => (fontBytes ??= await (await fetch(fontUrl)).arrayBuffer());
+  const getTemplate = async (kind, version) => {
+    const key = kind + version;
+    if (!templates[key]) {
+      const res = await fetch(`${api}?template=${kind}&v=${version}`, { credentials: "same-origin" });
+      if (!res.ok) throw new Error("заготовка не загрузилась");
+      templates[key] = await res.arrayBuffer();
+    }
+    return templates[key];
+  };
+
+  // QR вектором: белая подложка на всё место, модули — с полем в 2 модуля внутри (для считывания на цветном фоне)
+  const drawQr = (page, text, x, top, size, pageH) => {
+    const q = qrcode(0, "M");
+    q.addData(text);
+    q.make();
+    const n = q.getModuleCount();
+    const cell = size / (n + 4);
+    page.drawRectangle({ x, y: pageH - top - size, width: size, height: size, color: WHITE });
+    let path = "";
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        // соседние тёмные модули в строке — одним прямоугольником: меньше векторов, нет щелей при печати
+        if (!q.isDark(r, c)) continue;
+        let run = 1;
+        while (c + run < n && q.isDark(r, c + run)) run++;
+        path += `M${(c + 2) * cell} ${(r + 2) * cell}h${run * cell}v${cell}h${-run * cell}z`;
+        c += run - 1;
+      }
+    }
+    page.drawSvgPath(path, { x, y: pageH - top, color: BLACK });
+  };
+
+  // код: size — высота цифр в мм; у Inter высота цифр ≈ 0,727 кегля
+  const drawCode = (page, font, text, x, top, size, pageH) => {
+    const fontSize = size / 0.727;
+    page.drawText(text, { x, y: pageH - top - size, size: fontSize, font, color: BLACK, characterSpacing: fontSize * 0.04 });
+  };
+
+  /** Итоговый PDF одного макета для списка комплектов: на каждый комплект — все страницы заготовки с QR и кодами. */
+  const buildPdf = async (layout, kind, kits, { outline = false } = {}) => {
+    const src = await PDFDocument.load(await getTemplate(kind, layout.version));
+    const doc = await PDFDocument.create();
+    doc.registerFontkit(fontkit);
+    const font = await doc.embedFont(await getFont(), { subset: true });
+    const srcPages = src.getPages();
+    const embedded = await doc.embedPages(srcPages);
+    for (const kit of kits) {
+      srcPages.forEach((sp, i) => {
+        const box = sp.getMediaBox();
+        const page = doc.addPage([box.width, box.height]);
+        page.drawPage(embedded[i], { x: 0, y: 0, width: box.width, height: box.height });
+        // обрез и вылеты — как в заготовке (относительно её MediaBox)
+        for (const [get, set] of [["getTrimBox", "setTrimBox"], ["getBleedBox", "setBleedBox"]]) {
+          const b = sp[get]();
+          if (b && (b.width < box.width - 0.5 || b.height < box.height - 0.5)) page[set](b.x - box.x, b.y - box.y, b.width, b.height);
+        }
+        const pageH = box.height;
+        for (const s of layout.slots.filter((s) => s.page === i + 1)) {
+          const [x, top, size] = [s.x * MM, s.y * MM, s.size * MM];
+          if (s.item.endsWith("_qr")) drawQr(page, kit[s.item], x, top, size, pageH);
+          else drawCode(page, font, kit[s.item], x, top, size, pageH);
+          if (outline) {
+            const w = s.item.endsWith("_qr") ? size : size * 2.6;
+            page.drawRectangle({ x, y: pageH - top - size, width: w, height: size, borderColor: rgb(0.85, 0.1, 0.6), borderWidth: 0.8, borderDashArray: [3, 2] });
+          }
+        }
+        // № комплекта мелко на вылете (за линией обреза — отрежется): типография видит, чей это экземпляр
+        const trim = page.getTrimBox();
+        if (kit.id && trim.y >= 2 * MM) page.drawText(`BestOncolog · комплект № ${kit.id}`, { x: trim.x, y: trim.y / 2 - 2, size: 5, font, color: BLACK });
+      });
+    }
+    return doc.save();
+  };
+
+  const download = (bytes, name) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  };
+
+  const readSlots = (form) => [...form.querySelectorAll("[data-slot-rows] tr")].map((tr) => {
+    const v = (k) => tr.querySelector(`[data-slot="${k}"]`).value.trim().replace(",", ".");
+    return { page: +v("page"), item: v("item"), x: +v("x"), y: +v("y"), size: +v("size") };
+  }).filter((s) => s.item && s.size > 0 && Number.isFinite(s.x) && Number.isFinite(s.y));
+
+  // загрузка заготовки: браузер читает число страниц и размеры, сервер проверяет и сохраняет
+  for (const form of root.querySelectorAll("[data-upload]")) {
+    const need = { patient: 2, doctor: 4 }[form.querySelector("[name=kind]").value];
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const file = form.querySelector("[data-pdf]").files[0];
+      if (!file) return;
+      try {
+        const pdf = await PDFDocument.load(await file.arrayBuffer());
+        const sizes = pdf.getPages().map((p) => { const b = p.getMediaBox(); return [b.width / MM, b.height / MM]; });
+        if (sizes.length !== need) {
+          alert(`В заготовке ${sizes.length} стр., а нужно ${need}. Попросите типографию прислать файл с ${need} страницами по порядку.`);
+          return;
+        }
+        form.querySelector("[data-meta]").value = JSON.stringify({ sizes });
+        form.submit();
+      } catch (err) {
+        alert("Не получилось открыть PDF (" + err.message + "). Если файл защищён паролем — попросите типографию прислать без защиты.");
+      }
+    });
+  }
+
+  // предпросмотр: пробный PDF с кодами 1234 / 5678 и пунктиром мест — в окне просмотра браузера
+  for (const section of root.querySelectorAll("[data-layout][data-version]")) {
+    const kind = section.dataset.layout;
+    const form = section.querySelector("[data-slots-form]");
+    const box = section.querySelector("[data-preview]");
+    let url;
+    let timer;
+    const layoutNow = () => ({ version: section.dataset.version, slots: readSlots(form) });
+    const render = async () => {
+      try {
+        const bytes = await buildPdf(layoutNow(), kind, [SAMPLE], { outline: true });
+        if (url) URL.revokeObjectURL(url);
+        url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        box.innerHTML = `<iframe title="Предпросмотр макета" src="${url}#view=FitH&toolbar=0"></iframe>`;
+      } catch (err) {
+        box.innerHTML = `<p class="alert alert--error">Предпросмотр не получился: ${err.message}</p>`;
+      }
+    };
+    form.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(render, 500);
+    });
+    section.querySelector("[data-sample]").addEventListener("click", async () => {
+      download(await buildPdf(layoutNow(), kind, [SAMPLE]), `bestoncolog-${kind === "patient" ? "listovka" : "buklet"}-proba.pdf`);
+    });
+    render();
+  }
+
+  // сборка для типографии: по одному PDF на каждый макет, в нём подряд все комплекты диапазона
+  const build = root.querySelector("[data-build]");
+  build?.addEventListener("click", async () => {
+    const status = root.querySelector("[data-build-status]");
+    const from = +root.querySelector("[data-from]").value || 1;
+    const to = +root.querySelector("[data-to]").value || from;
+    const which = [...root.querySelectorAll("[data-which]:checked")].map((c) => c.value);
+    if (!which.length) return;
+    build.disabled = true;
+    try {
+      status.textContent = "Собираю…";
+      const data = await (await fetch(`${api}?kits=1&from=${Math.min(from, to)}&to=${Math.max(from, to)}`, { credentials: "same-origin" })).json();
+      if (!data.kits.length) {
+        status.textContent = "В этом диапазоне нет действующих комплектов.";
+        return;
+      }
+      const range = `${data.kits[0].id}-${data.kits[data.kits.length - 1].id}`;
+      for (const kind of which) {
+        status.textContent = `Собираю: ${kind === "patient" ? "листовки" : "буклеты"} (${data.kits.length} шт.)…`;
+        download(await buildPdf(data.layouts[kind], kind, data.kits), `bestoncolog-${kind === "patient" ? "listovki" : "buklety"}-${range}.pdf`);
+      }
+      status.textContent = `Готово: ${data.kits.length} комплектов (№ ${range.replace("-", "–")}). В каждом файле комплекты идут подряд, номер комплекта — мелко на вылете.`;
+    } catch (err) {
+      status.textContent = "Не получилось собрать: " + err.message;
+    } finally {
+      build.disabled = false;
+    }
+  });
+})();

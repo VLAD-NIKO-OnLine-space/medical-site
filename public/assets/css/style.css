@@ -3306,7 +3306,7 @@ html:has(.review-modal[open]) {
   color: var(--muted);
 }
 
-/* промокод — как «билет» с визитки пациенток: тёплый цвет, пунктир */
+/* промокод — как «билет» на листовке пациентки: тёплый цвет, пунктир */
 .earnings__code {
   display: flex;
   align-items: center;

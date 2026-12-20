@@ -124,9 +124,13 @@ $procs = [
     proc_open([PHP_BINARY, '-S', "127.0.0.1:$apiPort", __FILE__], [1 => ['file', "$dir/api.log", 'a'], 2 => ['file', "$dir/api.log", 'a']], $p, null, $env),
     proc_open([PHP_BINARY, __FILE__, '--smtp', (string) $smtpPort, "$dir/mail.log"], [], $p, null, $env),
 ];
-register_shutdown_function(function () use ($procs) {
+register_shutdown_function(function () use ($procs, $sitePort, $apiPort) {
     foreach ($procs as $proc) {
         proc_terminate($proc);
+    }
+    // php -S с PHP_CLI_SERVER_WORKERS запускает воркеров, proc_terminate гасит только главный процесс — добиваем по порту
+    foreach ([$sitePort, $apiPort] as $port) {
+        exec('pkill -f -- ' . escapeshellarg("127.0.0.1:$port"));
     }
 });
 foreach ([$sitePort, $apiPort, $smtpPort] as $port) {
@@ -164,6 +168,17 @@ function http(string $method, string $path, array $form = [], array $cookies = [
     }
     preg_match('~^HTTP/\S+ (\d+)~', $resp[0], $m);
     return [(int) $m[1], implode("\n", $resp), $body, $set];
+}
+/** Загрузка файла формой (multipart): поля + файл в поле $field. */
+function http_upload(string $path, array $form, string $field, string $file, array $cookies): array
+{
+    $b = '----bo' . bin2hex(random_bytes(6));
+    $body = '';
+    foreach ($form as $k => $v) {
+        $body .= "--$b\r\nContent-Disposition: form-data; name=\"$k\"\r\n\r\n$v\r\n";
+    }
+    $body .= "--$b\r\nContent-Disposition: form-data; name=\"$field\"; filename=\"" . basename($file) . "\"\r\nContent-Type: application/pdf\r\n\r\n" . file_get_contents($file) . "\r\n--$b--\r\n";
+    return http('POST', $path, [], $cookies, ["Content-Type: multipart/form-data; boundary=$b"], $body);
 }
 function location(array $r): string
 {
@@ -554,18 +569,13 @@ check(count($kits) === 30 && count(array_unique($codes)) === 60, '30 компл�
 check(!array_filter($codes, fn($c) => !preg_match('/^[1-9]\d{3}$/D', $c) || !doctor_code_ok($c)), 'коды — 4 цифры без ведущего нуля, без 1111 и 1234');
 check(!array_filter($kits, fn($k) => $k['name'] !== '' || $k['client_id'] !== null), 'комплекты выпущены без данных врача');
 $page = http('GET', '/admin/vrachi/', [], $adm)[2];
-check(str_contains($page, 'Выпущено комплектов: 30') && str_contains($page, 'csv=1&amp;from=1&amp;to=30') && substr_count($page, 'свободен') >= 30, 'после выпуска — ссылки на файлы и статус «свободен»');
+check(str_contains($page, 'Выпущено комплектов: 30') && str_contains($page, 'makety/?from=1&amp;to=30') && substr_count($page, 'свободен') >= 30, 'после выпуска — ссылка на листовки и буклеты этих комплектов, статус «свободен»');
 http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_kits', 'count' => '0'], $adm);
 check(str_contains(http('GET', '/admin/vrachi/', [], $adm)[2], 'от 1 до ') && count($q('SELECT 1 FROM doctors')) === 30, '0 комплектов — отказ');
-$csv = http('GET', '/admin/vrachi/?csv=1&from=1&to=30', [], $adm);
-$rows = array_map(fn($l) => str_getcsv($l, ';', '"', ''), array_filter(explode("\n", trim(substr($csv[2], 3)))));
-check(str_starts_with($csv[2], "\u{FEFF}") && str_contains($csv[1], 'text/csv') && count($rows) === 31, 'CSV для типографии: BOM для Excel, заголовок и 30 строк');
 $k1 = $q('SELECT * FROM doctors WHERE id = 1')[0];
-check($rows[1] === ['1', $k1['access_code'], "https://bestoncolog.ru/vrach/?k={$k1['access_code']}&t={$k1['qr_secret']}", $k1['promo_code'], "https://bestoncolog.ru/?s={$k1['promo_code']}"] && preg_match('/^[a-z2-9]{10}$/D', $k1['qr_secret']), 'строка CSV: коды и ссылки для QR (у визитки врача — секрет из 10 знаков)');
+check(doctor_links($k1) === ['doctor' => "https://bestoncolog.ru/vrach/?k={$k1['access_code']}&t={$k1['qr_secret']}", 'patient' => "https://bestoncolog.ru/?s={$k1['promo_code']}"] && preg_match('/^[a-z2-9]{10}$/D', $k1['qr_secret']), 'ссылки для QR: в буклете врача — с секретом из 10 знаков, в листовке — промокод');
 check(count(array_unique(array_column($q('SELECT qr_secret FROM doctors'), 'qr_secret'))) === 30, 'секреты QR у всех комплектов разные');
-check(http('GET', '/admin/vrachi/?csv=1')[0] !== 200 || !str_contains(http('GET', '/admin/vrachi/?csv=1')[2], $kits[0]['promo_code']), 'CSV без входа не отдаётся');
-$print = http('GET', '/admin/vrachi/?print=1&from=3&to=4', [], $adm)[2];
-check(substr_count($print, 'data-qr=') === 4 && str_contains($print, $kits[2]['promo_code']) && !str_contains($print, $kits[0]['promo_code']), 'лист печати: по 2 QR на комплект, только № 3–4');
+check(http('GET', '/admin/vrachi/?csv=1', [], $adm)[1] !== '' && !str_contains(http('GET', '/admin/vrachi/?csv=1', [], $adm)[1], 'text/csv'), 'таблицы CSV больше нет');
 $page = http('GET', '/admin/vrachi/', [], $adm)[2];
 http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_save', 'id' => '5', 'name' => 'Иванова Мария Петровна', 'email' => 'ivanova@test.ru', 'phone' => '+7 900 000-00-00', 'note' => 'Ростов, онкодиспансер'], $adm);
 $k5 = $q('SELECT * FROM doctors WHERE id = 5')[0];
@@ -929,6 +939,68 @@ foreach ($procs as $pr) {
     proc_close($pr);
 }
 check($due8 === 6500 && (int) $q('SELECT COUNT(*) n FROM doctor_payouts WHERE doctor_id = 10')[0]['n'] === 1, "три одновременные отметки выплаты $due8 ₽ — записана одна");
+
+echo "25. Удаление комплекта и макеты для печати\n";
+$db->exec('DELETE FROM promo_attempts');
+// удалить можно только комплект без истории
+$page = http('GET', '/admin/vrachi/', [], $adm)[2];
+$k30 = $q('SELECT * FROM doctors WHERE id = 30')[0];
+check(str_contains($page, 'name="action" value="doctor_delete"') && preg_match('~id="kit-30".*?doctor_delete~s', $page) && preg_match('~id="kit-8".*?Удалить нельзя~s', $page), 'у свободного комплекта есть «Удалить комплект», у комплекта с оплатами — «Удалить нельзя»');
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_delete', 'id' => '8'], $adm);
+check((bool) $q('SELECT 1 FROM doctors WHERE id = 8') && str_contains(http('GET', '/admin/vrachi/', [], $adm)[2], 'нельзя удалить'), 'комплект с оплатами не удаляется — учёт денег сохранён');
+http('POST', '/admin/vrachi/', ['csrf' => $csrfOf($page), 'action' => 'doctor_delete', 'id' => '30'], $adm);
+check(!$q('SELECT 1 FROM doctors WHERE id = 30') && (bool) $q('SELECT 1 FROM doctor_retired_codes WHERE code = ?', [$k30['promo_code']]) && (bool) $q('SELECT 1 FROM doctor_retired_codes WHERE code = ?', [$k30['access_code']]), 'свободный комплект удалён, оба его кода выведены навсегда');
+// сдвиг заказов на 2 часа: лимит «5 заказов в час с IP» из прошлых шагов не должен мешать проверке
+$db->exec('DELETE FROM promo_attempts; UPDATE orders SET created_at = created_at - 7200');
+$delR = $buyPromo('deleted@test.ru', $k30['promo_code']);
+check(str_contains($delR[2], 'Такого промокода нет') && !in_array($k30['promo_code'], doctor_free_codes($db), true), 'промокод удалённого комплекта не работает и не выдаётся снова');
+$db->exec('DELETE FROM promo_attempts');
+check(http('POST', '/admin/vrachi/', ['action' => 'doctor_delete', 'id' => '29'], $adm)[0] === 400 && (bool) $q('SELECT 1 FROM doctors WHERE id = 29'), 'без CSRF удалить нельзя');
+// макеты: вкладка, загрузка заготовок, проверка страниц, места для QR и кода
+$mk = http('GET', '/admin/makety/', [], $adm)[2];
+check(str_contains($mk, 'Листовка пациентки') && str_contains($mk, 'Буклет врача') && substr_count($mk, 'нет заготовки') >= 2, 'вкладка «Макеты для печати»: две заготовки, пока не загружены');
+$guestTpl = http('GET', '/admin/makety/?template=patient');
+check(!str_contains(http('GET', '/admin/makety/')[2], 'Листовка пациентки') && !str_starts_with($guestTpl[2], '%PDF') && !str_contains($guestTpl[1], 'application/pdf'), 'без входа макетов не видно и заготовку не скачать (вместо файла — вход)');
+$fx = "$root/tests/fixtures";
+$sizes = fn(int $n) => json_encode(['sizes' => array_fill(0, $n, [154.0, 216.0])]);
+http_upload('/admin/makety/', ['csrf' => $csrfOf($mk), 'action' => 'layout_upload', 'kind' => 'doctor', 'meta' => $sizes(2)], 'pdf', "$fx/zagotovka-listovka.pdf", $adm);
+check(str_contains(http('GET', '/admin/makety/', [], $adm)[2], 'а нужно 4') && !layout_get('doctor'), 'буклет из 2 страниц — отказ: «нужно 4»');
+$notPdf = "$dir/not.pdf";
+file_put_contents($notPdf, 'просто текст');
+http_upload('/admin/makety/', ['csrf' => $csrfOf($mk), 'action' => 'layout_upload', 'kind' => 'patient', 'meta' => $sizes(2)], 'pdf', $notPdf, $adm);
+check(str_contains(http('GET', '/admin/makety/', [], $adm)[2], 'Это не PDF') && !layout_get('patient'), 'не PDF — отказ');
+http_upload('/admin/makety/', ['csrf' => $csrfOf($mk), 'action' => 'layout_upload', 'kind' => 'patient', 'meta' => $sizes(2)], 'pdf', "$fx/zagotovka-listovka.pdf", $adm);
+http_upload('/admin/makety/', ['csrf' => $csrfOf($mk), 'action' => 'layout_upload', 'kind' => 'doctor', 'meta' => $sizes(4)], 'pdf', "$fx/zagotovka-buklet.pdf", $adm);
+$lp = layout_get('patient');
+$ld = layout_get('doctor');
+check($lp && $ld && $lp['pages'] === 2 && $ld['pages'] === 4 && array_column($lp['slots'], 'item') === ['promo', 'promo_qr'] && array_column($ld['slots'], 'item') === ['promo', 'promo_qr', 'access', 'access_qr'], 'заготовки загружены, места по умолчанию: листовка — промокод и QR, буклет — ещё код врача и QR на стр. 3');
+check(array_column($ld['slots'], 'page') === [2, 2, 3, 3], 'в буклете промокод — на стр. 2, код врача — на стр. 3');
+$tpl = http('GET', '/admin/makety/?template=doctor', [], $adm);
+check($tpl[0] === 200 && str_contains($tpl[1], 'application/pdf') && $tpl[2] === file_get_contents("$fx/zagotovka-buklet.pdf"), 'заготовка отдаётся админу как есть');
+$mk = http('GET', '/admin/makety/', [], $adm)[2];
+$slots = ['csrf' => $csrfOf($mk), 'action' => 'layout_slots', 'kind' => 'patient', 'slots' => [
+    ['page' => '2', 'item' => 'promo', 'x' => '13', 'y' => '180,5', 'size' => '14'],
+    ['page' => '2', 'item' => 'promo_qr', 'x' => '105', 'y' => '170', 'size' => '32'],
+    ['page' => '1', 'item' => '', 'x' => '', 'y' => '', 'size' => ''],
+]];
+http('POST', '/admin/makety/', $slots, $adm);
+$lp = layout_get('patient');
+check($lp['slots'] == [['page' => 2, 'item' => 'promo', 'x' => 13, 'y' => 180.5, 'size' => 14], ['page' => 2, 'item' => 'promo_qr', 'x' => 105, 'y' => 170, 'size' => 32]], 'места сохранены (запятая в числе — тоже), пустая строка пропущена');
+$slots['slots'][1]['x'] = '140';
+http('POST', '/admin/makety/', $slots, $adm);
+check(str_contains(http('GET', '/admin/makety/', [], $adm)[2], 'выходит за край страницы') && (float) layout_get('patient')['slots'][1]['x'] === 105.0, 'место за краем страницы — отказ, прежние места на месте');
+$slots['slots'][1] = ['page' => '3', 'item' => 'promo_qr', 'x' => '10', 'y' => '10', 'size' => '30'];
+http('POST', '/admin/makety/', $slots, $adm);
+check(str_contains(http('GET', '/admin/makety/', [], $adm)[2], 'страница от 1 до 2'), 'страница 3 в листовке из 2 — отказ');
+// данные для сборки: коды и ссылки QR действующих комплектов диапазона
+$kitsJson = json_decode(http('GET', '/admin/makety/?kits=1&from=1&to=10', [], $adm)[2], true);
+$k1 = $q('SELECT * FROM doctors WHERE id = 1')[0];
+$byId = array_column($kitsJson['kits'] ?? [], null, 'id');
+check(isset($byId[1]) && $byId[1]['promo'] === $k1['promo_code'] && $byId[1]['access_qr'] === doctor_links($k1)['doctor'] && $byId[1]['promo_qr'] === doctor_links($k1)['patient'], 'данные для макетов: коды и ссылки QR комплекта №1');
+$endedIds = array_map('intval', array_column($q('SELECT id FROM doctors WHERE ended_at IS NOT NULL AND id <= 10'), 'id'));
+check(!array_intersect($endedIds, array_keys($byId)) && ($kitsJson['layouts']['doctor']['pages'] ?? 0) === 4, 'завершённые комплекты в макеты не попадают; разметка макетов приходит вместе с кодами');
+check(http('GET', '/admin/makety/?kits=1')[2] === '' || !str_contains(http('GET', '/admin/makety/?kits=1')[2], $k1['promo_code']), 'без входа коды для макетов не отдаются');
+check(!str_contains(http('GET', '/')[2], 'визитк') && !str_contains(http('GET', '/oplata/')[2], 'визитк') && str_contains(str_replace("\u{A0}", ' ', http('GET', '/vrach/')[2]), 'из вашего буклета'), 'на сайте «визитки» больше нет — листовка и буклет');
 
 check(!preg_match('/(Fatal|Warning|Deprecated)/', (string) file_get_contents("$dir/site.log")), 'в логе сайта нет ошибок PHP');
 echo $failed ? "\nПРОВАЛЕНО: $failed\nЛоги: $dir\n" : "\nВсё прошло. Временная папка: $dir\n";

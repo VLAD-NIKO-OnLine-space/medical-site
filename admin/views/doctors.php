@@ -5,7 +5,6 @@ $balances = doctor_balances();
 $toPay = array_filter($kits, fn($k) => $balances[(int) $k['id']]['payout_now']);
 $kitName = fn(array $k) => '№ ' . (int) $k['id'] . ($k['name'] !== '' ? ' · ' . $k['name'] : '');
 $free = count(array_filter($kits, fn($k) => doctor_status($k) === 'свободен'));
-$qrHref = fn(int $from, int $to, string $kind) => ADMIN_URL . "vrachi/?$kind=1&from=$from&to=$to";
 ?>
 <div class="editor">
 <?php if ($flash): ?>
@@ -29,8 +28,8 @@ $qrHref = fn(int $from, int $to, string $kind) => ADMIN_URL . "vrachi/?$kind=1&f
 <?php endif; ?>
 </section>
 <section class="panel" id="kits">
-<h2 class="panel__title">Выпустить комплекты для типографии</h2>
-<p class="field__hint">Комплект — это два кода из 4 цифр с QR-кодами: <strong>код врача</strong> печатается на визитке врача (бесплатный доступ к видеогиду), <strong>промокод</strong> — на стопке визиток для его пациенток (скидка при оплате). Комплекты выпускаются заранее, без данных врача: ФИО и контакты вписываются ниже, когда врач согласится. Номер комплекта печатать не обязательно, но удобно — по нему комплект легко найти здесь. Код врача по QR с визитки активируется сразу; введённый вручную — только после того, как вы впишете в комплект ФИО врача (защита нераздаваемых визиток от подбора).</p>
+<h2 class="panel__title">Выпустить комплекты</h2>
+<p class="field__hint">Комплект — это два кода из 4 цифр с QR-кодами: <strong>промокод</strong> для пациенток врача (скидка при оплате) и <strong>код врача</strong> (его бесплатный доступ и кабинет). Комплекты выпускаются заранее, без данных врача: ФИО и контакты вписываются ниже, когда врач согласится. Готовые к печати листовки и буклеты с кодами — во вкладке <a href="<?= ADMIN_URL ?>makety/">«Макеты для печати»</a>. Код врача по QR из буклета активируется сразу; введённый вручную — только после того, как вы впишете в комплект ФИО врача (защита неразданных буклетов от подбора).</p>
 <form class="kits__form" method="post" action="<?= ADMIN_URL ?>vrachi/">
 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
 <input type="hidden" name="action" value="doctor_kits">
@@ -41,19 +40,10 @@ $qrHref = fn(int $from, int $to, string $kind) => ADMIN_URL . "vrachi/?$kind=1&f
 <button class="admin-btn" type="submit"><?= icon('plus', '', 18) ?>Выпустить</button>
 </form>
 <?php if ($kitsRange): ?>
-<p class="kits__files"><strong>Только что выпущены № <?= $kitsRange[0] ?>–<?= $kitsRange[1] ?>:</strong>
-<a class="admin-btn admin-btn--soft" href="<?= e($qrHref($kitsRange[0], $kitsRange[1], 'csv')) ?>"><?= icon('arrow-down-to-line', '', 18) ?>Таблица для типографии (CSV)</a>
-<a class="admin-btn admin-btn--soft" href="<?= e($qrHref($kitsRange[0], $kitsRange[1], 'print')) ?>" target="_blank"><?= icon('external-link', '', 18) ?>QR-коды для печати</a></p>
-<?php endif; ?>
-<?php if ($kits): ?>
-<div class="kits__all">
-<p class="kits__all-title">Все комплекты: <?= count($kits) ?>, свободных <?= $free ?></p>
-<div class="kits__all-links">
-<a class="admin-btn admin-btn--soft" href="<?= e($qrHref(1, 0, 'csv')) ?>"><?= icon('arrow-down-to-line', '', 18) ?>Таблица для типографии (CSV)</a>
-<a class="admin-btn admin-btn--soft" href="<?= e($qrHref(1, 0, 'print')) ?>" target="_blank"><?= icon('external-link', '', 18) ?>QR-коды для печати</a>
-</div>
-<p class="field__hint">В таблице на каждый комплект — коды и ссылки, которые зашиты в QR: типография может сделать QR сама по этим ссылкам.</p>
-</div>
+<p class="kits__files"><strong>Выпущены № <?= $kitsRange[0] ?>–<?= $kitsRange[1] ?>.</strong>
+<a class="admin-btn admin-btn--soft" href="<?= ADMIN_URL ?>makety/?from=<?= $kitsRange[0] ?>&amp;to=<?= $kitsRange[1] ?>#print"><?= icon('arrow-down-to-line', '', 18) ?>Листовки и буклеты для типографии</a></p>
+<?php elseif ($kits): ?>
+<p class="kits__all-title">Всего комплектов: <?= count($kits) ?>, свободных <?= $free ?>.</p>
 <?php endif; ?>
 </section>
 <section class="panel" id="doctors">
@@ -131,7 +121,7 @@ $filters = ['' => ['Все', 0], 'active' => ['Активные', 'доступ 
 </div>
 <?php endif; ?>
 <div class="kit__codes">
-<?php foreach (['doctor' => ['Код врача', 'визитка врача · бесплатный доступ', $k['access_code'], 'vrach'], 'patient' => ['Промокод', 'визитки пациенток · скидка', $k['promo_code'], 'promokod']] as $kind => [$label, $hint, $code, $file]): ?>
+<?php foreach (['doctor' => ['Код врача', 'буклет врача, стр. 3 · вход в кабинет', $k['access_code'], 'vrach'], 'patient' => ['Промокод', 'листовка и буклет · скидка', $k['promo_code'], 'promokod']] as $kind => [$label, $hint, $code, $file]): ?>
 <div class="kit__ticket kit__ticket--<?= $kind ?>" data-qr-box>
 <div class="kit__qr" data-qr="<?= e($links[$kind]) ?>" data-file="bestoncolog-<?= (int) $k['id'] ?>-<?= $file ?>-<?= e($code) ?>.svg" role="img" aria-label="QR: <?= e($links[$kind]) ?>"></div>
 <div class="kit__ticket-body">
@@ -140,12 +130,12 @@ $filters = ['' => ['Все', 0], 'active' => ['Активные', 'доступ 
 <p class="kit__hint"><?= $hint ?></p>
 <button class="kit__save" type="button" data-qr-save><?= icon('arrow-down-to-line', '', 15) ?>SVG</button>
 <?php if ($kind === 'doctor'): ?>
-<?php /* визитку потеряли или код узнал посторонний: старый код перестаёт действовать, аккаунт врача остаётся */ ?>
+<?php /* буклет потеряли или код узнал посторонний: старый код перестаёт действовать, аккаунт врача остаётся */ ?>
 <form method="post" action="<?= ADMIN_URL ?>vrachi/">
 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
 <input type="hidden" name="action" value="doctor_code">
 <input type="hidden" name="id" value="<?= (int) $k['id'] ?>">
-<button class="kit__save" type="submit" data-confirm="Выдать новый код врача для комплекта №<?= (int) $k['id'] ?>? Код <?= e($code) ?> перестанет действовать — понадобится новая визитка."><?= icon('refresh-cw', '', 15) ?>Новый код</button>
+<button class="kit__save" type="submit" data-confirm="Выдать новый код врача для комплекта №<?= (int) $k['id'] ?>? Код <?= e($code) ?> и QR в уже напечатанном буклете перестанут действовать — понадобится новый буклет (вкладка «Макеты для печати»)."><?= icon('refresh-cw', '', 15) ?>Новый код</button>
 </form>
 <?php endif; ?>
 </div>
@@ -187,6 +177,17 @@ $filters = ['' => ['Все', 0], 'active' => ['Активные', 'доступ 
 <input class="field__input kit__note" type="text" name="note" maxlength="500" value="<?= e($k['note']) ?>" placeholder="Заметка: клиника, город, реквизиты для выплат" aria-label="Заметка, комплект №<?= (int) $k['id'] ?>">
 <button class="admin-btn admin-btn--soft" type="submit"><?= icon('save', '', 18) ?>Сохранить</button>
 </form>
+<?php $deletable = doctor_deletable((int) $k['id']); ?>
+<div class="kit__actions">
+<?php if ($deletable): ?>
+<?php /* удалить — только комплект без истории: не активирован, без оплат и выплат; иначе учёт денег пропал бы */ ?>
+<form method="post" action="<?= ADMIN_URL ?>vrachi/">
+<input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+<input type="hidden" name="action" value="doctor_delete">
+<input type="hidden" name="id" value="<?= (int) $k['id'] ?>">
+<button class="admin-btn admin-btn--danger" type="submit" data-confirm="Удалить комплект №<?= (int) $k['id'] ?>? Код врача <?= e($k['access_code']) ?> и промокод <?= e($k['promo_code']) ?> перестанут работать навсегда — в том числе на уже напечатанных листовках и буклетах."><?= icon('trash', '', 18) ?>Удалить комплект</button>
+</form>
+<?php endif; ?>
 <?php if ($k['client_id'] !== null || $k['name'] !== '' || $b['sales'] || $k['ended_at'] !== null): ?>
 <form class="kit__end" method="post" action="<?= ADMIN_URL ?>vrachi/">
 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -200,6 +201,10 @@ $filters = ['' => ['Все', 0], 'active' => ['Активные', 'доступ 
 <?php endif; ?>
 </form>
 <?php endif; ?>
+<?php if (!$deletable): ?>
+<span class="kit__nodelete">Удалить нельзя: есть доступ врача, оплаты или выплаты — это учёт денег.</span>
+<?php endif; ?>
+</div>
 </div>
 </details>
 <?php endforeach; ?>

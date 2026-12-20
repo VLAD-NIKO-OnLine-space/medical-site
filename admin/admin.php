@@ -11,6 +11,7 @@ const ADMIN_SECTIONS = [
     '/admin/chaty/' => ['chats', 'Чаты', 'message-circle'],
     '/admin/pokupateli/' => ['clients', 'Покупатели', 'circle-user'],
     '/admin/vrachi/' => ['doctors', 'Врачи', 'stethoscope'],
+    '/admin/makety/' => ['layouts', 'Макеты для печати', 'file-text'],
     '/admin/cena/' => ['price', 'Цена', 'banknote'],
 ];
 const LOGIN_LIMIT = 5;
@@ -296,7 +297,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $n = (int) ($_POST['count'] ?? 0);
         $range = $n >= 1 && $n <= DOCTOR_KITS_MAX ? doctor_kits_create($n) : null;
         if ($range) {
-            $_SESSION['flash'] = "Выпущено комплектов: $n (№ {$range[0]}–{$range[1]}). Файлы для типографии — внизу страницы.";
+            $_SESSION['flash'] = "Выпущено комплектов: $n (№ {$range[0]}–{$range[1]}). Листовки и буклеты с их кодами — во вкладке «Макеты для печати».";
             $_SESSION['kits_range'] = $range;
         } else {
             $_SESSION['flash_error'] = $n >= 1 && $n <= DOCTOR_KITS_MAX ? 'Свободных четырёхзначных кодов не хватает на столько комплектов.' : 'Укажите число комплектов от 1 до ' . DOCTOR_KITS_MAX . '.';
@@ -311,6 +312,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $id = (int) ($_POST['id'] ?? 0);
         doctor_reset_devices($id) ? $_SESSION['flash'] = "Комплект №$id: устройства врача сброшены — он войдёт заново по почте и паролю." : $_SESSION['flash_error'] = "Комплект №$id: доступ врача не активирован.";
         admin_redirect(ADMIN_URL . "vrachi/#kit-$id");
+    } elseif ($action === 'layout_upload' && isset($_SESSION['admin'])) {
+        $kind = (string) ($_POST['kind'] ?? '');
+        $err = layout_upload($kind, $_FILES['pdf'] ?? [], (string) ($_POST['meta'] ?? ''));
+        $err === null ? $_SESSION['flash'] = (LAYOUTS[$kind]['title'] ?? 'Макет') . ': заготовка загружена. Проверьте места для QR и кода на предпросмотре.' : $_SESSION['flash_error'] = $err;
+        admin_redirect(ADMIN_URL . "makety/#layout-$kind");
+    } elseif ($action === 'layout_slots' && isset($_SESSION['admin'])) {
+        $kind = (string) ($_POST['kind'] ?? '');
+        $layout = isset(LAYOUTS[$kind]) ? layout_get($kind) : null;
+        [$slots, $err] = $layout ? layout_slots_from_post($_POST, $layout) : [null, 'Сначала загрузите заготовку.'];
+        if ($err === null) {
+            $layout['slots'] = $slots;
+            layout_save($kind, $layout);
+            $_SESSION['flash'] = LAYOUTS[$kind]['title'] . ': места для QR и кода сохранены.';
+        } else {
+            $_SESSION['flash_error'] = $err;
+        }
+        admin_redirect(ADMIN_URL . "makety/#layout-$kind");
+    } elseif ($action === 'doctor_delete' && isset($_SESSION['admin'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        doctor_delete($id)
+            ? $_SESSION['flash'] = "Комплект №$id удалён. Его коды больше не работают и никому не выдаются."
+            : $_SESSION['flash_error'] = "Комплект №$id нельзя удалить: по нему есть доступ врача, оплаты или выплаты. Используйте «Завершить сотрудничество».";
+        admin_redirect(ADMIN_URL . 'vrachi/#doctors');
     } elseif ($action === 'doctor_unlink' && isset($_SESSION['admin'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $login = doctor_unlink($id);
@@ -321,7 +345,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($action === 'doctor_code' && isset($_SESSION['admin'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $code = doctor_new_access_code($id);
-        $code !== null ? $_SESSION['flash'] = "Комплект №$id: новый код врача — $code. Старый больше не действует; QR для новой визитки — в комплекте." : $_SESSION['flash_error'] = "Комплект №$id: выдать новый код не удалось.";
+        $code !== null ? $_SESSION['flash'] = "Комплект №$id: новый код врача — $code. Старый больше не действует; новый буклет — во вкладке «Макеты для печати»." : $_SESSION['flash_error'] = "Комплект №$id: выдать новый код не удалось.";
         admin_redirect(ADMIN_URL . "vrachi/#kit-$id");
     } elseif ($action === 'doctor_payout' && isset($_SESSION['admin'])) {
         $id = (int) ($_POST['id'] ?? 0);
@@ -418,25 +442,24 @@ if ($group === 'clients' && isset($_GET['vozvrat'])) {
     }
 }
 
-// «Врачи»: файлы для типографии — CSV (Excel открывает его с кириллицей благодаря BOM) и лист с QR для печати
-if ($group === 'doctors' && (isset($_GET['csv']) || isset($_GET['print']))) {
-    $from = max(1, (int) ($_GET['from'] ?? 1));
-    $to = (int) ($_GET['to'] ?? 0) ?: PHP_INT_MAX;
-    $kits = doctor_kits($from, $to);
-    if (isset($_GET['csv'])) {
-        header('Content-Type: text/csv; charset=utf-8');
-        header('Content-Disposition: attachment; filename="bestoncolog-kody-' . $from . '-' . ($kits ? end($kits)['id'] : $from) . '.csv"');
-        $out = fopen('php://output', 'w');
-        fwrite($out, "\u{FEFF}");
-        fputcsv($out, ['Комплект', 'Код врача (визитка врача)', 'QR визитки врача', 'Промокод (визитки пациенток)', 'QR визиток пациенток'], ';', '"', '');
-        foreach ($kits as $k) {
-            $links = doctor_links($k);
-            fputcsv($out, [$k['id'], $k['access_code'], $links['doctor'], $k['promo_code'], $links['patient']], ';', '"', '');
-        }
+// «Макеты»: заготовка PDF (для сборки и предпросмотра) и данные комплектов — браузер админа накладывает на заготовку QR и коды
+if ($group === 'layouts' && isset($_GET['template']) && isset(LAYOUTS[$_GET['template']])) {
+    $file = layout_dir() . '/' . $_GET['template'] . '.pdf';
+    if (!layout_get($_GET['template'])) {
+        http_response_code(404);
         exit;
     }
-    require __DIR__ . '/views/doctors-print.php';
+    header('Content-Type: application/pdf');
+    header('Cache-Control: no-store');
+    readfile($file);
     exit;
+}
+if ($group === 'layouts' && isset($_GET['kits'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    $from = max(1, (int) ($_GET['from'] ?? 1));
+    $to = (int) ($_GET['to'] ?? 0) ?: PHP_INT_MAX;
+    exit(json_encode(['kits' => layout_kits($from, $to), 'layouts' => array_map(fn($k) => layout_get($k), array_combine(array_keys(LAYOUTS), array_keys(LAYOUTS)))], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 }
 
 // «Обновить» в модерации: свежая очередь без перезагрузки страницы

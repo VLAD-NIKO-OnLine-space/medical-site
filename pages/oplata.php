@@ -123,14 +123,14 @@ $notice = static function (string $text, bool $bad = false): string {
 <small class="login__hint" id="pay-name-hint">Так вас увидят другие участники в обсуждениях глав. Без имени — «Участник».</small>
 </label>
 <?php if ($discount): ?>
-<?php /* промокод с визитки врача: из QR подставлен сам; проверяет сервер, скрипт только пересчитывает сумму на кнопке */ ?>
+<?php /* промокод с листовки врача: из QR подставлен сам; проверяет сервер, скрипт только пересчитывает сумму на кнопке */ ?>
 <div class="login__field pay-promo">
 <label class="login__label" for="pay-promo">Промокод <small>(если есть)</small></label>
 <div class="pay-promo__row">
 <input class="login__input pay-promo__input ym-disable-keys" id="pay-promo" type="text" name="promo" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="4 цифры" value="<?= e($form['promo']) ?>" aria-describedby="pay-promo-hint" data-promo<?= $promoBad ? ' aria-invalid="true" data-promo-bad' : '' ?>>
 <p class="pay-promo__total" data-promo-total<?= $promoOk ? '' : ' hidden' ?>><s><?= e($amount) ?></s> <strong><?= e(rub($full - $discount)) ?></strong></p>
 </div>
-<small class="login__hint" id="pay-promo-hint"><?= e(typo('Промокод из 4 цифр — на визитке BestOncolog. С ним доступ стоит на ' . rub($discount) . ' меньше. Нет промокода — оставьте поле пустым.')) ?></small>
+<small class="login__hint" id="pay-promo-hint"><?= e(typo('Промокод из 4 цифр — на листовке BestOncolog. С ним доступ стоит на ' . rub($discount) . ' меньше. Нет промокода — оставьте поле пустым.')) ?></small>
 </div>
 <?php endif; ?>
 <div class="review-form__hp" aria-hidden="true"><label>Сайт <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>

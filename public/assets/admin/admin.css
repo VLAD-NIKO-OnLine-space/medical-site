@@ -1679,3 +1679,142 @@ a.buyer__status {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* действия с комплектом внизу карточки: удалить, завершить сотрудничество */
+.kit__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.kit__actions form {
+  margin: 0;
+}
+
+.kit__nodelete {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.admin-btn--danger {
+  color: var(--danger);
+  background: #fff;
+  border: 1px solid rgba(192, 57, 43, 0.35);
+}
+
+.admin-btn--danger:hover {
+  background: rgba(192, 57, 43, 0.08);
+}
+
+/* «Макеты для печати» */
+.layouts__get {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  margin-top: 14px;
+}
+
+.layouts__get .field {
+  width: 130px;
+}
+
+.layouts__which {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 14px;
+}
+
+.layout__upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.layout__upload .field {
+  flex: 1 1 320px;
+}
+
+.layout__file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.layout__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+  gap: 24px;
+  margin-top: 18px;
+}
+
+.slots {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0 14px;
+}
+
+.slots th {
+  padding: 0 4px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  color: var(--muted);
+}
+
+.slots td {
+  padding: 3px 4px;
+}
+
+.slots .field__input {
+  min-height: 38px;
+  padding: 6px 8px;
+}
+
+.slots td:nth-child(1) { width: 64px; }
+.slots td:nth-child(3), .slots td:nth-child(4), .slots td:nth-child(5) { width: 76px; }
+
+.slots__mm {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.slots__new td {
+  opacity: 0.7;
+}
+
+.layout__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.layout__pages iframe {
+  width: 100%;
+  height: 560px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+@media (max-width: 1100px) {
+  .layout__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.badge--ok {
+  color: var(--ok);
+  background: rgba(31, 122, 77, 0.12);
+}
