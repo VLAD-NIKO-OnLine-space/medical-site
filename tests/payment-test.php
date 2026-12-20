@@ -973,8 +973,8 @@ http_upload('/admin/makety/', ['csrf' => $csrfOf($mk), 'action' => 'layout_uploa
 http_upload('/admin/makety/', ['csrf' => $csrfOf($mk), 'action' => 'layout_upload', 'kind' => 'doctor', 'meta' => $sizes(4)], 'pdf', "$fx/zagotovka-buklet.pdf", $adm);
 $lp = layout_get('patient');
 $ld = layout_get('doctor');
-check($lp && $ld && $lp['pages'] === 2 && $ld['pages'] === 4 && array_column($lp['slots'], 'item') === ['promo', 'promo_qr'] && array_column($ld['slots'], 'item') === ['promo', 'promo_qr', 'access', 'access_qr'], 'заготовки загружены, места по умолчанию: листовка — промокод и QR, буклет — ещё код врача и QR на стр. 3');
-check(array_column($ld['slots'], 'page') === [2, 2, 3, 3], 'в буклете промокод — на стр. 2, код врача — на стр. 3');
+check($lp && $ld && $lp['pages'] === 2 && $ld['pages'] === 4 && array_column($lp['slots'], 'item') === ['promo', 'promo_qr'] && array_column($ld['slots'], 'item') === ['access_qr', 'access', 'promo'], 'заготовки загружены, места по умолчанию: листовка — промокод и QR, буклет — QR и код врача, промокод');
+check(array_column($ld['slots'], 'page') === [3, 3, 4], 'в буклете код врача и его QR — на стр. 3, промокод — на стр. 4');
 $tpl = http('GET', '/admin/makety/?template=doctor', [], $adm);
 check($tpl[0] === 200 && str_contains($tpl[1], 'application/pdf') && $tpl[2] === file_get_contents("$fx/zagotovka-buklet.pdf"), 'заготовка отдаётся админу как есть');
 $mk = http('GET', '/admin/makety/', [], $adm)[2];

@@ -685,9 +685,10 @@ function layout_default_slots(string $kind, array $sizes): array
     $h = $sizes[0][1] ?? 216;
     $qr = fn(int $page, string $item) => $slot($page, $item, $w - 13 - 30, $h - 13 - 30, 30);
     $code = fn(int $page, string $item) => $slot($page, $item, 13, $h - 13 - 12, 12);
+    // буклет врача: места — под готовые стр. 3 (вход в кабинет) и 4 (начисления), свёрстанные для типографии 21.12.2026
     return $kind === 'patient'
         ? [$code(2, 'promo'), $qr(2, 'promo_qr')]
-        : [$code(2, 'promo'), $qr(2, 'promo_qr'), $code(3, 'access'), $qr(3, 'access_qr')];
+        : [$slot(3, 'access_qr', 15.5, 45.8, 28), $slot(3, 'access', 52, 54.5, 8.5), $slot(4, 'promo', 95.5, 164.5, 6.5)];
 }
 
 /** Разбор мест из формы админки: [места, null] или [null, ошибка]. Координаты и размеры — мм, страница — номер с 1. */
