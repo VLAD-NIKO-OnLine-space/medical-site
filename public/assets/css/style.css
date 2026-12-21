@@ -879,13 +879,19 @@ morph-icon {
   backdrop-filter: blur(6px);
 }
 
-/* на телефонах фон за видео не размываем: на слабых устройствах размытие под видео даёт рывки */
-@media (pointer: coarse), (max-width: 640px) {
-  .video-modal::backdrop {
-    background: rgba(0, 0, 0, 0.92);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
+/* фон за видео не размываем нигде: на компьютере без видеокарты и на слабых телефонах размытие считает процессор,
+   и под видео оно даёт рывки (особенно когда под окном что-то анимируется) */
+.video-modal::backdrop {
+  background: rgba(8, 14, 15, 0.92);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* пока видео открыто, анимации страницы под ним стоят: их всё равно не видно, а процессору — лишняя работа */
+html:has(.video-modal[open]) body *:not(.video-modal, .video-modal *),
+html:has(.video-modal[open]) body *:not(.video-modal, .video-modal *)::before,
+html:has(.video-modal[open]) body *:not(.video-modal, .video-modal *)::after {
+  animation-play-state: paused !important;
 }
 
 .video-modal__frame {

@@ -60,7 +60,7 @@ return [
                 'default' => ['src' => '/assets/img/hero', 'w' => [960, 1280, 1672], 'mw' => [480, 700], 'ext' => 'jpg', 'width' => 1672, 'height' => 941],
             ],
             'image_alt' => ['label' => 'Описание фона (alt)', 'type' => 'text', 'hint' => 'Для поисковиков и незрячих пользователей', 'default' => 'Уютный кабинет врача с цветами и зеленью'],
-            'video_url' => ['label' => 'Видео: ссылка', 'type' => 'url', 'optional' => true, 'hint' => 'Плейлист HLS (.m3u8), .mp4 или ссылка YouTube, Rutube, VK Видео. Пусто — кнопка запуска выключена', 'default' => '/assets/video/promo-v1/index.m3u8'],
+            'video_url' => ['label' => 'Видео: ссылка', 'type' => 'url', 'optional' => true, 'hint' => 'Плейлист HLS (.m3u8), .mp4 или ссылка YouTube, Rutube, VK Видео. Пусто — кнопка запуска выключена', 'default' => '/assets/video/promo-v2/index.m3u8'],
             'video_cover' => [
                 'label' => 'Видео: обложка',
                 'type' => 'image',
