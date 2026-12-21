@@ -355,7 +355,8 @@ if (modal) {
       frame.replaceChildren(player);
     }
     if (player instanceof HTMLVideoElement) {
-      if ((useTouchPlayer || courseChapter) && controlsTemplate) addControls(player, Boolean(courseChapter));
+      // своя панель (с кнопкой «Качество») — у всех видео HLS: главы, фрагменты, промо, вступление
+      if ((useTouchPlayer || courseChapter || videoType === "hls") && controlsTemplate) addControls(player, Boolean(courseChapter));
       if (previewEndTemplate && btn.hasAttribute("data-video-preview")) addPreviewEnding(player);
     }
     modal.showModal();
