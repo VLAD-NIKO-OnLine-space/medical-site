@@ -84,7 +84,7 @@ function serve_course_video(string $url): never
         http_response_code(405);
         exit;
     }
-    $pathPattern = '~\A/course-video/play/([0-9a-f]{32})/((chapter-[0-9]{2})/(?:index\.m3u8|(?:480p|720p)/(?:index\.m3u8|video\.key|seg-[0-9]{5}\.ts)))\z~';
+    $pathPattern = '~\A/course-video/play/([0-9a-f]{32})/((chapter-[0-9]{2})/(?:index\.m3u8|(?:360p|480p|720p)/(?:index\.m3u8|video\.key|seg-[0-9]{5}\.ts)))\z~';
     if (!preg_match($pathPattern, $url, $matches)) {
         http_response_code(404);
         exit;

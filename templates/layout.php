@@ -35,6 +35,10 @@
 <button class="video-controls__button" type="button" aria-label="Выключить звук" data-video-mute>
 <?= icon('volume-2') ?><?= icon('volume-x') ?>
 </button>
+<div class="video-quality" data-video-quality hidden>
+<button class="video-controls__button video-quality__toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Качество видео" data-video-quality-toggle><?= icon('sliders-horizontal') ?><span class="video-quality__now" data-video-quality-now>Авто</span></button>
+<div class="video-quality__menu" role="menu" aria-label="Качество видео" data-video-quality-menu hidden></div>
+</div>
 <button class="video-controls__button" type="button" aria-label="Полноэкранный режим" data-video-fullscreen hidden><?= icon('maximize') ?></button>
 </div>
 <p class="video-controls__notice" role="status" data-video-notice></p>

@@ -8,8 +8,87 @@ if (modal) {
   const touchPlayer = window.matchMedia("(pointer: coarse), (max-width: 640px)");
   const hlsType = "application/vnd.apple.mpegurl";
   const playbackUrl = "/course-video/playback/";
+  const qualityKey = "bestoncolog_video_quality"; // выбор качества запоминается на устройстве: "auto" или высота кадра
   let stream;
   let coursePlayback;
+
+  function savedQuality() {
+    try {
+      return localStorage.getItem(qualityKey) || "auto";
+    } catch {
+      return "auto";
+    }
+  }
+
+  function saveQuality(value) {
+    try {
+      localStorage.setItem(qualityKey, value);
+    } catch {}
+  }
+
+  // слабое устройство (мало памяти или ядер) или «экономия трафика» — в «Авто» не выше 480p
+  const weakDevice = (navigator.deviceMemory && navigator.deviceMemory <= 2)
+    || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4 && touchPlayer.matches)
+    || navigator.connection?.saveData === true;
+
+  /** Кнопка «Качество» в панели управления: строит меню по уровням потока, «Авто» — обычный выбор hls.js. */
+  function setupQuality(playback, Hls) {
+    const box = frame.querySelector("[data-video-quality]");
+    if (!box || playback.levels.length < 2) return;
+    const toggle = box.querySelector("[data-video-quality-toggle]");
+    const menu = box.querySelector("[data-video-quality-menu]");
+    const now = box.querySelector("[data-video-quality-now]");
+    const levels = playback.levels.map((level, index) => ({ index, height: level.height })).sort((a, b) => b.height - a.height);
+    const hints = { 720: "чётче", 480: "быстрее", 360: "для слабой сети" };
+    const items = [{ value: "auto", label: "Авто", hint: "само" }, ...levels.map((l) => ({ value: String(l.height), label: `${l.height}p`, hint: hints[l.height] || "" }))];
+    menu.replaceChildren(...items.map((item) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "video-quality__item";
+      b.setAttribute("role", "menuitemradio");
+      b.dataset.value = item.value;
+      b.innerHTML = `<span>${item.label}</span>${item.hint ? `<small>${item.hint}</small>` : ""}`;
+      return b;
+    }));
+    const close = () => {
+      menu.hidden = true;
+      toggle.setAttribute("aria-expanded", "false");
+    };
+    const label = () => {
+      const choice = savedQuality();
+      const playing = playback.levels[playback.currentLevel]?.height;
+      now.textContent = choice === "auto" ? (playing ? `Авто · ${playing}p` : "Авто") : `${choice}p`;
+      for (const b of menu.children) b.setAttribute("aria-checked", String(b.dataset.value === choice));
+    };
+    const apply = (choice) => {
+      const level = levels.find((l) => String(l.height) === choice);
+      if (level) {
+        playback.autoLevelCapping = -1;
+        playback.currentLevel = level.index; // ручной выбор: сразу, с текущего места
+      } else {
+        playback.currentLevel = -1; // «Авто»
+        playback.nextLevel = -1;
+      }
+      label();
+    };
+    toggle.addEventListener("click", () => {
+      menu.hidden = !menu.hidden;
+      toggle.setAttribute("aria-expanded", String(!menu.hidden));
+    });
+    menu.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-value]");
+      if (!b) return;
+      saveQuality(b.dataset.value);
+      apply(b.dataset.value);
+      close();
+    });
+    frame.addEventListener("click", (e) => {
+      if (!box.contains(e.target)) close();
+    });
+    playback.on(Hls.Events.LEVEL_SWITCHED, label);
+    box.hidden = false;
+    apply(savedQuality());
+  }
 
   function formatTime(time) {
     if (!Number.isFinite(time)) return "—";
@@ -198,11 +277,8 @@ if (modal) {
   }
 
   async function playStream(player, src) {
-    if (player.canPlayType(hlsType) === "probably") {
-      player.src = src;
-      return;
-    }
-
+    // hls.js везде, где он работает (Chrome, Яндекс, Android, iPhone с iOS 17+): у него есть выбор качества.
+    // Старые iPhone — встроенный плеер Safari: качество он выбирает сам.
     try {
       const { default: Hls } = await import("./vendor/hls/hls.light-1.7.4.js");
       if (!modal.open || !frame.contains(player)) return;
@@ -211,15 +287,29 @@ if (modal) {
         else showError(player);
         return;
       }
-      const playback = new Hls();
+      const playback = new Hls({
+        capLevelToPlayerSize: true, // не грузить качество крупнее окна плеера
+        capLevelOnFPSDrop: true, // устройство не успевает показывать кадры — опустить качество
+        maxDevicePixelRatio: 2,
+        startLevel: -1,
+        backBufferLength: 30, // меньше памяти на слабых телефонах
+      });
       stream = playback;
       playback.on(Hls.Events.ERROR, (_, error) => {
         if (error.fatal) handlePlaybackError(player);
       });
+      playback.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (weakDevice) {
+          const cap = playback.levels.reduce((best, level, i) => (level.height <= 480 && (best < 0 || level.height > playback.levels[best].height) ? i : best), -1);
+          if (cap >= 0) playback.autoLevelCapping = cap;
+        }
+        setupQuality(playback, Hls);
+      });
       playback.loadSource(src);
       playback.attachMedia(player);
     } catch {
-      showError(player);
+      if (player.canPlayType(hlsType)) player.src = src;
+      else showError(player);
     }
   }
 
