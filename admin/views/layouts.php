@@ -40,7 +40,7 @@ $to = min($last, (int) ($_GET['to'] ?? $last)) ?: $last;
 <label class="get__card<?= $layouts[$lk] ? '' : ' get__card--off' ?>">
 <input type="checkbox" value="<?= $lk ?>" data-which<?= $layouts[$lk] ? ' checked' : ' disabled' ?>>
 <span class="get__check" aria-hidden="true"><?= icon('check', '', 16) ?></span>
-<span class="get__card-body"><strong><?= e($l['title']) ?></strong><small><?= $layouts[$lk] ? $l['pages'] . ' стр. А5' : 'нет заготовки' ?></small></span>
+<span class="get__card-body"><strong><?= e($l['title']) ?></strong><small><?= $layouts[$lk] ? $l['pages'] . ' стр. А4' : 'нет заготовки' ?></small></span>
 </label>
 <?php endforeach; ?>
 </div>
@@ -65,7 +65,7 @@ $to = min($last, (int) ($_GET['to'] ?? $last)) ?: $last;
 <label class="drop" data-drop>
 <input type="file" name="pdf" accept="application/pdf,.pdf" required data-pdf>
 <span class="drop__icon"><?= icon('file-text', '', 22) ?></span>
-<span class="drop__text"><strong data-drop-name><?= $lay ? 'Заменить заготовку' : 'Выберите заготовку от типографии' ?></strong><small>PDF, <?= $l['pages'] ?> стр. А5 с вылетами, до 20 МБ — нажмите или перетащите файл</small></span>
+<span class="drop__text"><strong data-drop-name><?= $lay ? 'Заменить заготовку' : 'Выберите заготовку от типографии' ?></strong><small>PDF, <?= $l['pages'] ?> стр. А4 с вылетами, до 20 МБ — нажмите или перетащите файл</small></span>
 </label>
 <button class="admin-btn" type="submit"><?= icon('arrow-down-to-line', '', 18) ?>Загрузить</button>
 </form>

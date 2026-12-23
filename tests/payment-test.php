@@ -975,6 +975,9 @@ $lp = layout_get('patient');
 $ld = layout_get('doctor');
 check($lp && $ld && $lp['pages'] === 2 && $ld['pages'] === 4 && array_column($lp['slots'], 'item') === ['promo', 'promo_qr'] && array_column($ld['slots'], 'item') === ['access_qr', 'access', 'promo'], 'заготовки загружены, места по умолчанию: листовка — промокод и QR, буклет — QR и код врача, промокод');
 check(array_column($ld['slots'], 'page') === [3, 3, 4], 'в буклете код врача и его QR — на стр. 3, промокод — на стр. 4');
+$a4 = array_fill(0, 4, [216.0, 303.0]);
+check(array_column(layout_default_slots('doctor', $a4), 'page') === [1, 1, 3, 3, 4] && array_column(layout_default_slots('patient', $a4), 'item') === ['promo_qr', 'promo']
+    && layout_slots_from_post(['slots' => array_map(fn($s) => array_map('strval', $s), layout_default_slots('doctor', $a4))], ['pages' => 4, 'sizes' => $a4])[1] === null, 'А4: места по умолчанию под готовые листовку и буклет, за край не выходят');
 $tpl = http('GET', '/admin/makety/?template=doctor', [], $adm);
 check($tpl[0] === 200 && str_contains($tpl[1], 'application/pdf') && $tpl[2] === file_get_contents("$fx/zagotovka-buklet.pdf"), 'заготовка отдаётся админу как есть');
 $mk = http('GET', '/admin/makety/', [], $adm)[2];
