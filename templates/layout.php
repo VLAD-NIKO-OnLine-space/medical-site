@@ -35,6 +35,7 @@
 <button class="video-controls__button" type="button" aria-label="Выключить звук" data-video-mute>
 <?= icon('volume-2') ?><?= icon('volume-x') ?>
 </button>
+<input class="video-controls__volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Громкость" data-video-volume hidden>
 <div class="video-quality" data-video-quality hidden>
 <button class="video-controls__button video-quality__toggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Качество видео" data-video-quality-toggle><?= icon('sliders-horizontal') ?><span class="video-quality__now" data-video-quality-now>Авто</span></button>
 <div class="video-quality__menu" role="menu" aria-label="Качество видео" data-video-quality-menu hidden></div>

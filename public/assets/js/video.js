@@ -12,6 +12,27 @@ if (modal) {
   let stream;
   let coursePlayback;
 
+  const volumeKey = "bestoncolog_video_volume"; // громкость тоже запоминается: 0.05–1
+
+  function savedVolume() {
+    try {
+      const value = Number(localStorage.getItem(volumeKey));
+      return value > 0 && value <= 1 ? value : 1;
+    } catch {
+      return 1;
+    }
+  }
+
+  function saveVolume(value) {
+    try {
+      localStorage.setItem(volumeKey, String(value));
+    } catch {}
+  }
+
+  // iPhone и iPad не дают сайту менять громкость (только кнопками устройства) — ползунок там не показываем
+  const volumeLocked = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
   function savedQuality() {
     try {
       return localStorage.getItem(qualityKey) || "auto";
@@ -57,7 +78,8 @@ if (modal) {
     const label = () => {
       const choice = savedQuality();
       const playing = playback.levels[playback.currentLevel]?.height;
-      now.textContent = choice === "auto" ? (playing ? `Авто · ${playing}p` : "Авто") : `${choice}p`;
+      if (choice === "auto" && playing) now.innerHTML = `<span class="video-quality__auto">Авто · </span>${playing}p`;
+      else now.textContent = choice === "auto" ? "Авто" : `${choice}p`;
       for (const b of menu.children) b.setAttribute("aria-checked", String(b.dataset.value === choice));
     };
     const apply = (choice) => {
@@ -100,6 +122,7 @@ if (modal) {
     const controls = controlsTemplate.content.firstElementChild.cloneNode(true);
     const play = controls.querySelector("[data-video-play]");
     const mute = controls.querySelector("[data-video-mute]");
+    const volume = controls.querySelector("[data-video-volume]");
     const seek = controls.querySelector("[data-video-seek]");
     const time = controls.querySelector("[data-video-time]");
     const fullscreen = controls.querySelector("[data-video-fullscreen]");
@@ -113,8 +136,12 @@ if (modal) {
     }
 
     function syncVolume() {
-      mute.toggleAttribute("data-active", player.muted);
-      mute.setAttribute("aria-label", player.muted ? "Включить звук" : "Выключить звук");
+      const silent = player.muted || player.volume === 0;
+      mute.toggleAttribute("data-active", silent);
+      mute.setAttribute("aria-label", silent ? "Включить звук" : "Выключить звук");
+      volume.value = silent ? 0 : player.volume;
+      volume.setAttribute("aria-valuetext", `${Math.round(volume.valueAsNumber * 100)}%`);
+      volume.style.setProperty("--level", `${volume.valueAsNumber * 100}%`);
     }
 
     function syncPosition() {
@@ -143,7 +170,21 @@ if (modal) {
         notice.textContent = "Не удалось начать воспроизведение. Попробуйте ещё раз.";
       }
     });
-    mute.addEventListener("click", () => { player.muted = !player.muted; });
+    mute.addEventListener("click", () => {
+      if (player.muted || player.volume === 0) {
+        if (player.volume === 0) player.volume = savedVolume(); // ползунок был в нуле — вернуть прежнюю громкость
+        player.muted = false;
+      } else player.muted = true;
+    });
+    volume.addEventListener("input", () => {
+      player.volume = volume.valueAsNumber;
+      player.muted = volume.valueAsNumber === 0;
+      if (volume.valueAsNumber > 0) saveVolume(volume.valueAsNumber);
+    });
+    if (!volumeLocked) {
+      volume.hidden = false;
+      player.volume = savedVolume();
+    }
     seek.addEventListener("input", () => { player.currentTime = seek.valueAsNumber; });
 
     const standardFullscreen = document.fullscreenEnabled && typeof frame.requestFullscreen === "function";
@@ -168,6 +209,7 @@ if (modal) {
     for (const event of ["play", "pause", "ended"]) player.addEventListener(event, syncPlayback);
     for (const event of ["loadedmetadata", "durationchange", "timeupdate"]) player.addEventListener(event, syncPosition);
     player.addEventListener("volumechange", syncVolume);
+    syncVolume();
     frame.append(controls);
     player.controls = false;
   }
