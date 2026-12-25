@@ -12,6 +12,8 @@
   const BLACK = cmyk(0, 0, 0, 1);
   const WHITE = cmyk(0, 0, 0, 0);
   const SAMPLE = { id: 0, name: "", promo: "1234", access: "5678", promo_qr: "https://bestoncolog.ru/?s=1234", access_qr: "https://bestoncolog.ru/vrach/?k=5678&t=sample" };
+  // под этими именами заказ идёт в типографии — не менять
+  const FILE_NAMES = { patient: "Видеогид_пациент", doctor: "Видеогид_врач" };
   let fontBytes;
   const templates = {};
 
@@ -195,7 +197,7 @@
       timer = setTimeout(render, 500);
     });
     section.querySelector("[data-sample]").addEventListener("click", async () => {
-      download(await buildPdf(layoutNow(), kind, [SAMPLE]), `bestoncolog-${kind === "patient" ? "listovka" : "buklet"}-proba.pdf`);
+      download(await buildPdf(layoutNow(), kind, [SAMPLE]), `${FILE_NAMES[kind]}_проба.pdf`);
     });
     render();
   }
@@ -220,7 +222,7 @@
       const range = `${data.kits[0].id}-${data.kits[data.kits.length - 1].id}`;
       for (const kind of which) {
         status.textContent = `Собираю: ${kind === "patient" ? "листовки" : "буклеты"} (${data.kits.length} шт.)…`;
-        download(await buildPdf(data.layouts[kind], kind, data.kits), `bestoncolog-${kind === "patient" ? "listovki" : "buklety"}-${range}.pdf`);
+        download(await buildPdf(data.layouts[kind], kind, data.kits), `${FILE_NAMES[kind]}.pdf`);
       }
       status.textContent = `Готово: ${data.kits.length} ${data.kits.length % 10 === 1 && data.kits.length % 100 !== 11 ? "комплект" : "комплектов"} (№ ${range.replace("-", "–")}). В каждом файле комплекты идут подряд, номер комплекта — мелко на вылете.`;
       status.classList.add("get__status--ok");

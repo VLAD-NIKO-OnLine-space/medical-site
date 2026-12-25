@@ -120,7 +120,8 @@ payment_db(); // таблицы заказов создаются при пер�
 $env = getenv() + ['BO_DATA_DIR' => "$dir/data", 'BO_PAYMENT_CONFIG' => "$dir/payment-config.php", 'BO_TEST_DIR' => $dir, 'PHP_CLI_SERVER_WORKERS' => '4'];
 $procs = [
     // revalidate_freq=0: шаг 13 переписывает payment-config.php на лету, сайт должен сразу видеть новую версию
-    proc_open([PHP_BINARY, '-d', 'opcache.revalidate_freq=0', '-S', "127.0.0.1:$sitePort", '-t', "$root/public", "$root/public/index.php"], [1 => ['file', "$dir/site.log", 'a'], 2 => ['file', "$dir/site.log", 'a']], $p, null, $env),
+    // на проде нет mbstring: отключаем его функции и здесь, чтобы тест ловил случайный mb_*()
+    proc_open([PHP_BINARY, '-d', 'opcache.revalidate_freq=0', '-d', 'disable_functions=' . implode(',', get_extension_funcs('mbstring') ?: []), '-S', "127.0.0.1:$sitePort", '-t', "$root/public", "$root/public/index.php"], [1 => ['file', "$dir/site.log", 'a'], 2 => ['file', "$dir/site.log", 'a']], $p, null, $env),
     proc_open([PHP_BINARY, '-S', "127.0.0.1:$apiPort", __FILE__], [1 => ['file', "$dir/api.log", 'a'], 2 => ['file', "$dir/api.log", 'a']], $p, null, $env),
     proc_open([PHP_BINARY, __FILE__, '--smtp', (string) $smtpPort, "$dir/mail.log"], [], $p, null, $env),
 ];

@@ -21,10 +21,10 @@ $ops = [
     'payout' => ['Перевод вам', 'arrow-up-right'],
 ];
 // история по месяцам: «Декабрь 2026», «Ноябрь 2026»
-$months = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+$months = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 $groups = [];
 foreach ($history as $h) {
-    $groups[mb_strtoupper(mb_substr($months[(int) date('n', $h['at']) - 1], 0, 1)) . mb_substr($months[(int) date('n', $h['at']) - 1], 1) . ' ' . date('Y', $h['at'])][] = $h;
+    $groups[$months[(int) date('n', $h['at']) - 1] . ' ' . date('Y', $h['at'])][] = $h;
 }
 ?>
 <section class="earnings" aria-labelledby="earnings-title">

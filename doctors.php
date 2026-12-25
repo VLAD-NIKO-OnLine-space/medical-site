@@ -670,7 +670,7 @@ function layout_upload(string $kind, array $file, string $meta): ?string
     move_uploaded_file($file['tmp_name'], layout_dir() . "/$kind.pdf");
     @chmod(layout_dir() . "/$kind.pdf", 0640);
     layout_save($kind, [
-        'pages' => $need, 'sizes' => $sizes, 'name' => mb_substr(basename((string) ($file['name'] ?? 'layout.pdf')), 0, 120),
+        'pages' => $need, 'sizes' => $sizes, 'name' => cut128((string) ($file['name'] ?? 'layout.pdf')), // без mb_*: mbstring на сервере нет
         'uploaded_at' => time(), 'version' => bin2hex(random_bytes(4)),
         'slots' => $old && $old['pages'] === $need ? $old['slots'] : layout_default_slots($kind, $sizes),
     ]);
