@@ -1006,6 +1006,13 @@ check(!array_intersect($endedIds, array_keys($byId)) && ($kitsJson['layouts']['d
 check(http('GET', '/admin/makety/?kits=1')[2] === '' || !str_contains(http('GET', '/admin/makety/?kits=1')[2], $k1['promo_code']), 'без входа коды для макетов не отдаются');
 check(!str_contains(http('GET', '/')[2], 'визитк') && !str_contains(http('GET', '/oplata/')[2], 'визитк') && str_contains(str_replace("\u{A0}", ' ', http('GET', '/vrach/')[2]), 'из вашего буклета'), 'на сайте «визитки» больше нет — листовка и буклет');
 
+// поиск: открыты только публичные страницы, служебные закрыты
+$closed = fn(string $u) => (bool) preg_match('/<meta name="robots" content="noindex/', http('GET', $u)[2]);
+check(!array_filter(INDEX_PAGES, fn($u) => !str_contains(http('GET', $u)[2], '<meta name="robots" content="index, follow">')), 'публичные страницы открыты для поиска');
+check(!array_filter(['/vhod/', '/oplata/', '/vrach/', '/admin/', '/net-takoy/'], fn($u) => !$closed($u)), 'вход, оплата, страница врача, админка и 404 закрыты от поиска');
+$map = http('GET', '/sitemap.xml')[2];
+check(substr_count($map, '<loc>') === count(INDEX_PAGES) && !str_contains($map, 'vrach') && str_contains(http('GET', '/robots.txt')[2], '/sitemap.xml'), 'в карте сайта только открытые страницы, robots.txt на неё ссылается');
+
 check(!preg_match('/(Fatal|Warning|Deprecated)/', (string) file_get_contents("$dir/site.log")), 'в логе сайта нет ошибок PHP');
 echo $failed ? "\nПРОВАЛЕНО: $failed\nЛоги: $dir\n" : "\nВсё прошло. Временная папка: $dir\n";
 exit($failed ? 1 : 0);

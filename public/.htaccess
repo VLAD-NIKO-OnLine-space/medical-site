@@ -15,7 +15,6 @@ AddOutputFilterByType DEFLATE text/html text/css text/plain text/xml text/javasc
 </IfModule>
 
 <IfModule mod_headers.c>
-Header always set X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex"
 Header always set X-Content-Type-Options "nosniff"
 Header always setifempty X-Frame-Options "SAMEORIGIN"
 Header always set Referrer-Policy "strict-origin-when-cross-origin"

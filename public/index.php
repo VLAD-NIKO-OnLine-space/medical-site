@@ -8,7 +8,9 @@ if (PHP_SAPI === 'cli-server' && !$courseVideo && $url !== '/' && is_file(__DIR_
     return false;
 }
 
-header('X-Robots-Tag: ' . SITE_ROBOTS);
+if (!in_array($url, INDEX_PAGES, true)) {
+    header('X-Robots-Tag: ' . SITE_ROBOTS);
+}
 
 if ($courseVideo) {
     require __DIR__ . '/../course-video.php';
@@ -16,8 +18,8 @@ if ($courseVideo) {
 }
 
 if ($url === '/sitemap.xml') {
-    http_response_code(410);
-    exit;
+    header('Content-Type: application/xml; charset=utf-8');
+    exit(sitemap());
 }
 if ($url === '/site.webmanifest') {
     header('Content-Type: application/manifest+json; charset=utf-8');

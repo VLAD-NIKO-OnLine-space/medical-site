@@ -2,7 +2,10 @@
 // даты отзывов и время сохранения в админке — по Москве
 date_default_timezone_set('Europe/Moscow');
 
+// для служебных страниц: админка, вход, кабинет, оплата, страница врача, 404
 const SITE_ROBOTS = 'noindex, nofollow, noarchive, nosnippet, noimageindex';
+// открыты для поиска; остальное закрыто. Тот же список — в server/nginx/medical-site-public.conf ($medical_site_robots)
+const INDEX_PAGES = ['/', '/usloviya/', '/konfidencialnost/', '/soglasie-na-obrabotku-dannyh/', '/soglasie-cookie/'];
 
 function e(string $s): string
 {
@@ -468,8 +471,17 @@ function manifest(): string
 
 function robots(): string
 {
-    // Роботы должны увидеть noindex, чтобы убрать найденные URL из поиска.
-    return "User-agent: *\nAllow: /\n";
+    // Служебные страницы здесь не запрещаем: робот должен зайти и увидеть на них noindex.
+    return "User-agent: *\nAllow: /\n\nSitemap: " . site()['domain'] . "/sitemap.xml\n";
+}
+
+function sitemap(): string
+{
+    $out = '<?xml version="1.0" encoding="UTF-8"?>' . "\n" . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
+    foreach (INDEX_PAGES as $url) {
+        $out .= '<url><loc>' . e(site()['domain'] . $url) . "</loc></url>\n";
+    }
+    return $out . "</urlset>\n";
 }
 
 require __DIR__ . '/client.php';
